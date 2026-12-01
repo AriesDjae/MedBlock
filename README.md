@@ -33,7 +33,7 @@ Aplikasi ini menghubungkan dokter dan pasien melalui smart contract sehingga dat
 
 ```text
 MedBlock/
-├── backend/
+├── BE/
 │   ├── cmd/
 │   │   └── main.go
 │   ├── config/
@@ -49,7 +49,7 @@ MedBlock/
 │   ├── MedicalRecord.sol
 │   └── deploy.js
 │
-├── frontend/
+├── FE/
 │   ├── src/
 │   ├── public/
 │   └── package.json
@@ -105,14 +105,14 @@ npx hardhat run scripts/deploy.js --network sepolia
 ### Backend (Golang)
 ```bash
 Copy code
-cd backend
+cd BE
 go mod tidy
 go run cmd/main.go
 ```
 ### Frontend
 ```bash
 Copy code
-cd frontend
+cd FE
 npm install
 npm run dev
 ```
