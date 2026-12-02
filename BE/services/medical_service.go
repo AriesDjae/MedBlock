@@ -27,8 +27,22 @@ func CreateMedicalRecord(record models.MedicalRecord) (string, string, error) {
 	return SaveAndReturnHash(record)
 }
 
-// SaveAndReturnHash stores the record in Firestore (if configured) and in-memory fallback.
+// BuildFirestoreRecordDoc constructs the Firestore payload without plaintext clinical fields
+// (diagnosis and treatment remain encrypted off-chain on IPFS only).
+func BuildFirestoreRecordDoc(record models.MedicalRecord, hash string) map[string]interface{} {
+	return map[string]interface{}{
+		"patient_address": strings.ToLower(strings.TrimSpace(record.PatientAddress)),
+		"doctor_address":  strings.ToLower(strings.TrimSpace(record.DoctorAddress)),
+		"timestamp":       record.Timestamp,
+		"hash":            hash,
+		"ipfs_hash":       record.IpfsHash,
+	}
+}
+
+// SaveAndReturnHash stores the record in Firestore (metadata only, no plaintext clinical data) and in-memory fallback.
 func SaveAndReturnHash(record models.MedicalRecord) (string, string, error) {
+	record.PatientAddress = strings.ToLower(strings.TrimSpace(record.PatientAddress))
+	record.DoctorAddress = strings.ToLower(strings.TrimSpace(record.DoctorAddress))
 	record.Timestamp = time.Now().Unix()
 
 	rawData := record.PatientAddress + record.DoctorAddress + record.Diagnosis + record.Treatment
@@ -52,22 +66,14 @@ func SaveAndReturnHash(record models.MedicalRecord) (string, string, error) {
 	// append to in-memory store after ipfsHash is populated
 	inMemoryStore = append(inMemoryStore, record)
 
-	// persist to Firestore when available
+	// persist non-sensitive metadata only to Firestore when available
 	if config.FirestoreClient != nil {
 		ctx := context.Background()
-		_, _, err := config.FirestoreClient.Collection("rekam_medis").Add(ctx, map[string]interface{}{
-			"patient_address": record.PatientAddress,
-			"doctor_address":  record.DoctorAddress,
-			"diagnosis":       record.Diagnosis,
-			"treatment":       record.Treatment,
-			"timestamp":       record.Timestamp,
-			"hash":            hash,
-			"ipfs_hash":       record.IpfsHash,
-		})
+		_, _, err := config.FirestoreClient.Collection("rekam_medis").Add(ctx, BuildFirestoreRecordDoc(record, hash))
 		if err != nil {
 			utils.Logger.WithField("error", err).Warn("failed to persist record to firestore; continuing with in-memory store")
 		} else {
-			utils.Logger.WithField("hash", hash).Info("persisted record to firestore")
+			utils.Logger.WithField("hash", hash).Info("persisted record metadata to firestore")
 		}
 	} else {
 		utils.Logger.WithField("hash", hash).Info("stored record in-memory (firestore not configured)")
