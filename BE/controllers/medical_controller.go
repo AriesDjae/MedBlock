@@ -12,7 +12,14 @@ import (
 )
 
 func CreateMedicalRecord(c *gin.Context) {
-	wallet := c.GetHeader("X-Wallet-Address")
+	wallet := strings.ToLower(strings.TrimSpace(c.GetString("wallet_address")))
+	if wallet == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"error": "authenticated wallet required",
+		})
+		return
+	}
+
 	utils.Logger.WithField("wallet", wallet).Info("CreateMedicalRecord called")
 	var record models.MedicalRecord
 
@@ -23,7 +30,18 @@ func CreateMedicalRecord(c *gin.Context) {
 		return
 	}
 
-	// store record in-memory for now and return hash and ipfs hash
+	record.PatientAddress = strings.ToLower(strings.TrimSpace(record.PatientAddress))
+	if record.PatientAddress == "" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "patient_address is required",
+		})
+		return
+	}
+
+	// Enforce doctor identity from verified JWT claim, ignoring any client-supplied doctor_address
+	record.DoctorAddress = wallet
+
+	// store record and return hash and ipfs hash
 	hash, ipfsHash, err := services.SaveAndReturnHash(record)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -33,8 +51,8 @@ func CreateMedicalRecord(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message": "Medical record created",
-		"hash":    hash,
+		"message":  "Medical record created",
+		"hash":     hash,
 		"ipfsHash": ipfsHash,
 	})
 }
