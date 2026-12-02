@@ -90,8 +90,8 @@ MUTANTS = [
     ]),
     ("P7", "P7 rute uji IPFS publik (tanpa JWT) dikembalikan", [
         ("routes/routes.go",
-         '\tr.POST("/api/login", controllers.Login)\n',
-         '\tr.POST("/api/login", controllers.Login)\n\tr.POST("/api/test/ipfs-upload", controllers.UploadToIPFS)\n'),
+         '\tr.POST("/api/login", authLimit, jsonLimit, controllers.Login)\n',
+         '\tr.POST("/api/login", authLimit, jsonLimit, controllers.Login)\n\tr.POST("/api/test/ipfs-upload", controllers.UploadToIPFS)\n'),
     ]),
     ("AUTH-ipfs", "JWTAuthMiddleware dicopot dari grup /api/ipfs", [
         ("routes/ipfs_route.go", "\tipfs.Use(middlewares.JWTAuthMiddleware())\n", ""),
@@ -127,6 +127,65 @@ MUTANTS = [
     ]),
     ("GRANT-addr", "Format patient_address tidak divalidasi", [
         ("controllers/medical_controller.go", "\tif !utils.IsWalletAddress(record.PatientAddress) {", "\tif false {"),
+    ]),
+    # --- hardening added with SECURITY.md ---
+    ("JWT-minlen", "JWT_SECRET pendek diterima", [
+        ("utils/jwt.go", "\tif len(secret) < MinJWTSecretBytes {", "\tif false {"),
+    ]),
+    ("JWT-placeholder", "Placeholder .env.example diterima sebagai JWT_SECRET", [
+        ("utils/jwt.go", '\tif strings.HasPrefix(secret, "<") && strings.HasSuffix(secret, ">") {', "\tif false {"),
+    ]),
+    ("HASH-nosalt", "Hash rekam medis tanpa salt", [
+        ("utils/hash.go", "\th.Write(salt)\n", ""),
+    ]),
+    ("HASH-concat", "Field hash tanpa prefiks panjang (ambigu)", [
+        ("utils/hash.go", "\t\th.Write(n[:])\n", ""),
+    ]),
+    ("RECORD-ipfs", "ipfs_hash dari body klien disimpan", [
+        ("services/medical_service.go", '\trecord.IpfsHash = ""\n', ""),
+    ]),
+    ("NONCE-cap", "Batas jumlah nonce tertunda dihapus", [
+        ("services/user_service.go", "!exists && len(userNonces) >= maxPendingNonces {", "false {"),
+    ]),
+    ("NONCE-503", "Nonce dikembalikan walau tidak tersimpan", [
+        ("controllers/auth_controller.go",
+         '        c.Header("Retry-After", "60")\n        c.JSON(http.StatusServiceUnavailable, gin.H{"error": "too many pending logins; try again shortly"})\n        return\n',
+         ""),
+    ]),
+    ("REG-name", "Panjang nama register tidak dibatasi", [
+        ("controllers/auth_controller.go", "if utf8.RuneCountInString(body.Name) > MaxUserNameLength {", "if false {"),
+    ]),
+    ("ERR-echo", "Error parser JSON dikembalikan ke klien", [
+        ("controllers/medical_controller.go", '\t\t\t"error": "invalid request body",\n', '\t\t\t"error": err.Error(),\n'),
+    ]),
+    ("BODY-api", "Batas body JSON dicopot dari grup /api", [
+        ("routes/routes.go", "\tapi.Use(jsonLimit)\n", ""),
+    ]),
+    ("BODY-public", "Batas body JSON dicopot dari /api/nonce", [
+        ("routes/routes.go", 'r.POST("/api/nonce", authLimit, jsonLimit, controllers.RequestNonce)',
+         'r.POST("/api/nonce", authLimit, controllers.RequestNonce)'),
+    ]),
+    ("RATE-nonce", "Rate limit dicopot dari /api/nonce", [
+        ("routes/routes.go", 'r.POST("/api/nonce", authLimit, jsonLimit, controllers.RequestNonce)',
+         'r.POST("/api/nonce", jsonLimit, controllers.RequestNonce)'),
+    ]),
+    ("RATE-login", "Rate limit dicopot dari /api/login", [
+        ("routes/routes.go", 'r.POST("/api/login", authLimit, jsonLimit, controllers.Login)',
+         'r.POST("/api/login", jsonLimit, controllers.Login)'),
+    ]),
+    ("RATE-maxips", "Jumlah IP yang dilacak rate limiter tak terbatas", [
+        ("middlewares/rate_limit.go", "\t\tif len(l.visitors) >= l.maxIPs {\n\t\t\t// still full", "\t\tif false {\n\t\t\t// still full"),
+    ]),
+    ("PROXY-trustall", "Semua proxy dipercaya (X-Forwarded-For bisa dipalsukan)", [
+        ("routes/router.go",
+         '\tif err := r.SetTrustedProxies(splitList(utils.GetEnv("TRUSTED_PROXIES", ""))); err != nil {\n\t\treturn nil, err\n\t}\n',
+         ""),
+    ]),
+    ("HEADERS", "Security headers dicopot dari router", [
+        ("routes/router.go", "\tr.Use(middlewares.SecurityHeaders())\n", ""),
+    ]),
+    ("TIMEOUT", "Server tanpa ReadHeaderTimeout (slowloris)", [
+        ("routes/router.go", "\t\tReadHeaderTimeout: 10 * time.Second,\n", ""),
     ]),
 ]
 

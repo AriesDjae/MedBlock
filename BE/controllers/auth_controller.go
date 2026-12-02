@@ -4,9 +4,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	jwt "github.com/golang-jwt/jwt/v5"
@@ -19,6 +21,9 @@ import (
 type AuthRequest struct {
     Name string `json:"name"`
 }
+
+// MaxUserNameLength caps the display name stored for a user, in characters.
+const MaxUserNameLength = 100
 
 type NonceRequest struct {
     Wallet string `json:"wallet"`
@@ -45,7 +50,11 @@ func RequestNonce(c *gin.Context) {
     nonce := hex.EncodeToString(b)
     wallet := strings.ToLower(nr.Wallet)
     if err := services.SetNonce(wallet, nonce); err != nil {
+        // never hand out a nonce that was not stored: the client would sign it and fail to log in
         utils.Logger.WithField("wallet", wallet).WithField("error", err).Warn("failed to store nonce")
+        c.Header("Retry-After", "60")
+        c.JSON(http.StatusServiceUnavailable, gin.H{"error": "too many pending logins; try again shortly"})
+        return
     }
 
     c.JSON(http.StatusOK, gin.H{"nonce": nonce})
@@ -81,8 +90,19 @@ func Register(c *gin.Context) {
         return
     }
 
+    // the body is optional, but if one is sent it must be valid JSON within the size limit
     var body AuthRequest
-    _ = c.ShouldBindJSON(&body)
+    if c.Request.ContentLength != 0 {
+        if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+            c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+            return
+        }
+    }
+    body.Name = strings.TrimSpace(body.Name)
+    if utf8.RuneCountInString(body.Name) > MaxUserNameLength {
+        c.JSON(http.StatusBadRequest, gin.H{"error": "name must be at most 100 characters"})
+        return
+    }
 
     user := models.User{Wallet: wallet, Role: "patient", Name: body.Name}
     if err := services.RegisterUser(user); err != nil {

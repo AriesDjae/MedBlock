@@ -9,11 +9,23 @@ import (
 	jwt "github.com/golang-jwt/jwt/v5"
 )
 
+// MinJWTSecretBytes is the shortest JWT_SECRET accepted. HS256 is only as strong as its key, and a
+// short or guessable secret lets anyone who captures one token brute-force it offline and then
+// forge tokens for any wallet and role.
+const MinJWTSecretBytes = 32
+
 // GetJWTSecret returns the signing secret from JWT_SECRET without insecure fallbacks.
 func GetJWTSecret() ([]byte, error) {
 	secret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
 	if secret == "" {
 		return nil, errors.New("JWT_SECRET environment variable is required")
+	}
+	// .env.example writes placeholders as <...>; refuse one that was copied without being replaced
+	if strings.HasPrefix(secret, "<") && strings.HasSuffix(secret, ">") {
+		return nil, errors.New("JWT_SECRET still holds the .env.example placeholder")
+	}
+	if len(secret) < MinJWTSecretBytes {
+		return nil, errors.New("JWT_SECRET must be at least 32 bytes")
 	}
 	return []byte(secret), nil
 }

@@ -29,8 +29,10 @@ func CreateMedicalRecord(c *gin.Context) {
 	var record models.MedicalRecord
 
 	if err := c.ShouldBindJSON(&record); err != nil {
+		// do not echo parser errors: they reflect request content and internal type names
+		utils.Logger.WithField("error", err.Error()).Warn("CreateMedicalRecord: invalid request body")
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error": err.Error(),
+			"error": "invalid request body",
 		})
 		return
 	}

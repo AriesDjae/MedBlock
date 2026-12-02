@@ -121,6 +121,15 @@ func UpdateLastLogin(wallet string) error {
 // NonceTTL is how long a login nonce stays valid after it is issued.
 const NonceTTL = 5 * time.Minute
 
+// MaxPendingNonces caps how many unexpired login nonces are held in memory at once.
+const MaxPendingNonces = 10000
+
+// maxPendingNonces is MaxPendingNonces, overridable in tests.
+var maxPendingNonces = MaxPendingNonces
+
+// ErrTooManyPendingNonces means the nonce store is full; the caller should retry later.
+var ErrTooManyPendingNonces = errors.New("too many pending login nonces")
+
 // nowFunc is overridable in tests.
 var nowFunc = time.Now
 
@@ -153,6 +162,12 @@ func SetNonce(wallet string, nonce string) error {
 	if nonce == "" {
 		delete(userNonces, key)
 		return nil
+	}
+	// pruning alone does not bound the map: within one TTL an attacker can still ask for a nonce
+	// for any number of made-up wallets. Refuse new wallets once the cap is reached; a wallet that
+	// already has a pending nonce can always refresh it.
+	if _, exists := userNonces[key]; !exists && len(userNonces) >= maxPendingNonces {
+		return ErrTooManyPendingNonces
 	}
 	userNonces[key] = nonceEntry{value: nonce, issuedAt: now}
 	return nil
@@ -206,4 +221,17 @@ func TakeNonce(wallet, message string) error {
 	}
 	delete(userNonces, key)
 	return nil
+}
+
+// SetMaxPendingNoncesForTest lowers the nonce cap and returns a function restoring it.
+func SetMaxPendingNoncesForTest(n int) (restore func()) {
+	userNoncesMu.Lock()
+	prev := maxPendingNonces
+	maxPendingNonces = n
+	userNoncesMu.Unlock()
+	return func() {
+		userNoncesMu.Lock()
+		maxPendingNonces = prev
+		userNoncesMu.Unlock()
+	}
 }

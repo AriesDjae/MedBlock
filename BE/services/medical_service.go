@@ -47,9 +47,18 @@ func SaveAndReturnHash(record models.MedicalRecord) (string, string, error) {
 	record.PatientAddress = strings.ToLower(strings.TrimSpace(record.PatientAddress))
 	record.DoctorAddress = strings.ToLower(strings.TrimSpace(record.DoctorAddress))
 	record.Timestamp = time.Now().Unix()
+	// ipfs_hash is set only from what Pinata returns, never from the client's request body
+	record.IpfsHash = ""
 
-	rawData := record.PatientAddress + record.DoctorAddress + record.Diagnosis + record.Treatment
-	hash := utils.HashMedicalData(rawData)
+	salt, err := utils.NewMedicalHashSalt()
+	if err != nil {
+		return "", "", err
+	}
+	record.HashSalt = salt
+	hash, err := utils.HashMedicalRecord(salt, record.PatientAddress, record.DoctorAddress, record.Diagnosis, record.Treatment)
+	if err != nil {
+		return "", "", err
+	}
 
 	// Pin the record to IPFS (encrypt then upload) and store returned hash
 	var ipfsHash string

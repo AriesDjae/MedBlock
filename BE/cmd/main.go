@@ -1,12 +1,9 @@
 package main
 
 import (
-	"github.com/gin-contrib/cors"
-	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 
 	"be/config"
-	"be/middlewares"
 	"be/routes"
 	"be/services"
 	"be/utils"
@@ -35,27 +32,14 @@ func main() {
 		config.InitFirestore(firebaseApp)
 	}
 
-	r := gin.Default()
-
-	// Allow CORS for local frontend during development
-	r.Use(cors.New(cors.Config{
-		AllowOrigins:     []string{"http://localhost:5173", "http://localhost:3000"},
-		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "X-Message", "X-Signature"},
-		ExposeHeaders:    []string{"Content-Length"},
-		AllowCredentials: true,
-		AllowAllOrigins:   false,
-	}))
-
-	// Request logging
-	r.Use(middlewares.RequestLogger())
-
-	routes.RegisterRoutes(r)
-
-	// IPFS routes (upload / fetch)
-	routes.RegisterIPFSRoutes(r)
+	r, err := routes.NewRouter()
+	if err != nil {
+		utils.Logger.Fatalf("startup failed: %v", err)
+	}
 
 	port := utils.GetEnv("PORT", "8080")
 	utils.Logger.Infof("🚀 Backend running at :%s", port)
-	r.Run(":" + port)
+	if err := routes.NewServer(":"+port, r).ListenAndServe(); err != nil {
+		utils.Logger.Fatalf("server stopped: %v", err)
+	}
 }
