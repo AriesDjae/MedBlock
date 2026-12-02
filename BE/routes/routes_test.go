@@ -149,3 +149,53 @@ func TestCreateMedicalRecord_RejectsMalformedPatientAddress(t *testing.T) {
 		t.Fatalf("malformed patient_address: want 400, got %d", w.Code)
 	}
 }
+
+// createRecord posts a record as doctor for patient through the real router.
+func createRecord(t *testing.T, r *gin.Engine, doctor, patient string, extra map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	body := map[string]string{"patient_address": patient, "diagnosis": "d", "treatment": "t"}
+	for k, v := range extra {
+		body[k] = v
+	}
+	return doJSON(r, http.MethodPost, "/api/medical-record", tokenFor(t, doctor, "doctor"), body)
+}
+
+func getRecords(t *testing.T, r *gin.Engine, wallet, role string) []models.MedicalRecord {
+	t.Helper()
+	w := doJSON(r, http.MethodGet, "/api/medical-record", tokenFor(t, wallet, role), nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/medical-record as %s: want 200, got %d %s", role, w.Code, w.Body.String())
+	}
+	var resp struct {
+		Data []models.MedicalRecord `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	return resp.Data
+}
+
+// P2: GET /api/medical-record returns only what the caller may see.
+func TestGetMedicalRecords_FilteredByCaller(t *testing.T) {
+	r := newRouter(t)
+	docA, docB, patA, patB := newWallet(t), newWallet(t), newWallet(t), newWallet(t)
+	restore := services.SetPatientAccessChecker(grants{patA: {docA: true}, patB: {docB: true}})
+	defer restore()
+	for _, c := range []struct{ doc, pat string }{{docA, patA}, {docB, patB}} {
+		if w := createRecord(t, r, c.doc, c.pat, nil); w.Code != http.StatusOK {
+			t.Fatalf("seed record: %d %s", w.Code, w.Body.String())
+		}
+	}
+
+	got := getRecords(t, r, patA, "patient")
+	if len(got) != 1 || got[0].PatientAddress != patA {
+		t.Fatalf("patient A must see exactly its own record, got %+v", got)
+	}
+	got = getRecords(t, r, docA, "doctor")
+	if len(got) != 1 || got[0].DoctorAddress != docA || got[0].PatientAddress != patA {
+		t.Fatalf("doctor A must see only the record it created, got %+v", got)
+	}
+	if got = getRecords(t, r, newWallet(t), "patient"); len(got) != 0 {
+		t.Fatalf("a patient with no records must see none, got %d", len(got))
+	}
+}
