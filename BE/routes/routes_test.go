@@ -199,3 +199,23 @@ func TestGetMedicalRecords_FilteredByCaller(t *testing.T) {
 		t.Fatalf("a patient with no records must see none, got %d", len(got))
 	}
 }
+
+// P3: the stored doctor is the JWT wallet, never a doctor_address sent by the client.
+func TestCreateMedicalRecord_DoctorFromTokenNotBody(t *testing.T) {
+	r := newRouter(t)
+	doctor, impersonated, patient := newWallet(t), newWallet(t), newWallet(t)
+	restore := services.SetPatientAccessChecker(grants{patient: {doctor: true, impersonated: true}})
+	defer restore()
+
+	w := createRecord(t, r, doctor, patient, map[string]string{"doctor_address": impersonated})
+	if w.Code != http.StatusOK {
+		t.Fatalf("create: want 200, got %d %s", w.Code, w.Body.String())
+	}
+	got := recordsFor(patient, "patient")
+	if len(got) != 1 || got[0].DoctorAddress != doctor {
+		t.Fatalf("stored doctor must be the token wallet %s, got %+v", doctor, got)
+	}
+	if n := len(recordsFor(impersonated, "doctor")); n != 0 {
+		t.Fatalf("impersonated doctor must not own the record, owns %d", n)
+	}
+}
