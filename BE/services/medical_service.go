@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"be/config"
@@ -13,8 +14,12 @@ import (
 // Simple in-memory store for development (fallback)
 var inMemoryStore []models.MedicalRecord
 
+// doctorConsent maps patient_address (lowercase) -> set of authorized doctor_address (lowercase).
+var doctorConsent map[string]map[string]bool
+
 func init() {
 	inMemoryStore = make([]models.MedicalRecord, 0)
+	doctorConsent = make(map[string]map[string]bool)
 }
 
 func CreateMedicalRecord(record models.MedicalRecord) (string, string, error) {
@@ -73,5 +78,66 @@ func SaveAndReturnHash(record models.MedicalRecord) (string, string, error) {
 
 func GetAllMedicalRecords() []models.MedicalRecord {
 	utils.Logger.WithField("count", len(inMemoryStore)).Info("GetAllMedicalRecords")
-	return inMemoryStore
+	out := make([]models.MedicalRecord, len(inMemoryStore))
+	copy(out, inMemoryStore)
+	return out
+}
+
+// GrantDoctorConsent records off-chain consent allowing a doctor to view a patient's records.
+func GrantDoctorConsent(patient, doctor string) {
+	p := strings.ToLower(strings.TrimSpace(patient))
+	d := strings.ToLower(strings.TrimSpace(doctor))
+	if p == "" || d == "" {
+		return
+	}
+	if doctorConsent[p] == nil {
+		doctorConsent[p] = make(map[string]bool)
+	}
+	doctorConsent[p][d] = true
+}
+
+// RevokeDoctorConsent revokes off-chain consent for a doctor.
+func RevokeDoctorConsent(patient, doctor string) {
+	p := strings.ToLower(strings.TrimSpace(patient))
+	d := strings.ToLower(strings.TrimSpace(doctor))
+	if doctors, ok := doctorConsent[p]; ok {
+		delete(doctors, d)
+	}
+}
+
+// HasDoctorConsent checks whether a patient has granted consent to a doctor.
+func HasDoctorConsent(patient, doctor string) bool {
+	p := strings.ToLower(strings.TrimSpace(patient))
+	d := strings.ToLower(strings.TrimSpace(doctor))
+	if doctors, ok := doctorConsent[p]; ok {
+		return doctors[d]
+	}
+	return false
+}
+
+// GetMedicalRecordsForWallet returns only records authorized for the authenticated wallet & role:
+// - patient: only records where patient_address matches wallet
+// - doctor: records created by this doctor OR belonging to patients who granted consent
+func GetMedicalRecordsForWallet(wallet, role string) []models.MedicalRecord {
+	w := strings.ToLower(strings.TrimSpace(wallet))
+	r := strings.ToLower(strings.TrimSpace(role))
+	filtered := make([]models.MedicalRecord, 0)
+	if w == "" {
+		return filtered
+	}
+
+	for _, rec := range inMemoryStore {
+		switch r {
+		case "doctor":
+			if strings.EqualFold(rec.DoctorAddress, w) || HasDoctorConsent(rec.PatientAddress, w) {
+				filtered = append(filtered, rec)
+			}
+		default:
+			if strings.EqualFold(rec.PatientAddress, w) {
+				filtered = append(filtered, rec)
+			}
+		}
+	}
+
+	return filtered
 }

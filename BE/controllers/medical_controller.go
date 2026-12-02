@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -39,8 +40,16 @@ func CreateMedicalRecord(c *gin.Context) {
 }
 
 func GetMedicalRecords(c *gin.Context) {
-	wallet := c.GetHeader("X-Wallet-Address")
-	utils.Logger.WithField("wallet", wallet).Info("GetMedicalRecords called")
-	records := services.GetAllMedicalRecords()
+	wallet := strings.ToLower(strings.TrimSpace(c.GetString("wallet_address")))
+	role := strings.ToLower(strings.TrimSpace(c.GetString("user_role")))
+	if wallet == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "authenticated wallet required"})
+		return
+	}
+	utils.Logger.WithFields(map[string]interface{}{
+		"wallet": wallet,
+		"role":   role,
+	}).Info("GetMedicalRecords called")
+	records := services.GetMedicalRecordsForWallet(wallet, role)
 	c.JSON(http.StatusOK, gin.H{"data": records})
 }
