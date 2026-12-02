@@ -88,6 +88,32 @@ MUTANTS = [
          "\t\treturn ErrNonceMismatch\n\t}\n\tdelete(userNonces, key)\n",
          "\t\treturn ErrNonceMismatch\n\t}\n"),
     ]),
+    ("P7", "P7 rute uji IPFS publik (tanpa JWT) dikembalikan", [
+        ("routes/routes.go",
+         '\tr.POST("/api/login", controllers.Login)\n',
+         '\tr.POST("/api/login", controllers.Login)\n\tr.POST("/api/test/ipfs-upload", controllers.UploadToIPFS)\n'),
+    ]),
+    ("AUTH-ipfs", "JWTAuthMiddleware dicopot dari grup /api/ipfs", [
+        ("routes/ipfs_route.go", "\tipfs.Use(middlewares.JWTAuthMiddleware())\n", ""),
+    ]),
+    ("P9-user", "P9 lock userStore dihapus di RegisterUser", [
+        ("services/user_service.go",
+         "\tuserStoreMu.Lock()\n\tuserStore[wallet] = u\n\tuserStoreMu.Unlock()\n",
+         "\tuserStore[wallet] = u\n"),
+    ]),
+    ("P9-nonce", "P9 lock userNonces dihapus di SetNonce", [
+        ("services/user_service.go",
+         "\tuserNoncesMu.Lock()\n\tdefer userNoncesMu.Unlock()\n\t// prune",
+         "\t// prune"),
+    ]),
+    ("P9-consent", "P9 lock doctorConsent dihapus di GrantDoctorConsent", [
+        ("services/medical_service.go",
+         "\tmedicalStoreMu.Lock()\n\tif doctorConsent[p] == nil {",
+         "\tif doctorConsent[p] == nil {"),
+        ("services/medical_service.go",
+         "\tdoctorConsent[p][d] = true\n\tmedicalStoreMu.Unlock()\n",
+         "\tdoctorConsent[p][d] = true\n"),
+    ]),
     ("GRANT-skip", "Izin pasien tidak dicek (dokter tulis ke pasien mana pun)", [
         ("controllers/medical_controller.go", "\tif !allowed {", "\tif !allowed && false {"),
     ]),
@@ -155,6 +181,10 @@ def main():
                 fails = [l for l in t.stdout.splitlines() if l.startswith("--- FAIL") or l.startswith("FAIL\t")]
                 status = "CAUGHT" if t.returncode != 0 else "SURVIVED"
                 detail = "; ".join(l.split("--- FAIL: ")[-1].split(" ")[0] for l in fails if l.startswith("--- FAIL"))[:160]
+                if not detail and t.returncode != 0:
+                    # a runtime crash (e.g. concurrent map writes) has no --- FAIL line
+                    fatal = [l for l in (t.stdout + t.stderr).splitlines() if l.startswith("fatal error")]
+                    detail = fatal[0] if fatal else ""
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         results.append((mid, desc, status, detail))
