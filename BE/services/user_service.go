@@ -18,12 +18,17 @@ var (
 	userStoreMu  sync.RWMutex
 	userStore    map[string]models.User
 	userNoncesMu sync.RWMutex
-	userNonces   map[string]string
+	userNonces   map[string]nonceEntry
 )
+
+type nonceEntry struct {
+	value    string
+	issuedAt time.Time
+}
 
 func init() {
 	userStore = make(map[string]models.User)
-	userNonces = make(map[string]string)
+	userNonces = make(map[string]nonceEntry)
 }
 
 func RegisterUser(u models.User) error {
@@ -113,50 +118,92 @@ func UpdateLastLogin(wallet string) error {
 	return err
 }
 
-// SetNonce stores a login nonce for a wallet (in Firestore and in-memory fallback)
+// NonceTTL is how long a login nonce stays valid after it is issued.
+const NonceTTL = 5 * time.Minute
+
+// nowFunc is overridable in tests.
+var nowFunc = time.Now
+
+// IsRegistered reports whether the wallet belongs to a registered user with an assigned role.
+// A Firestore document that only carries leftover fields (e.g. an old nonce) does not count.
+func IsRegistered(wallet string) bool {
+	u, ok := GetUserByWallet(wallet)
+	return ok && strings.TrimSpace(u.Role) != ""
+}
+
+// SetNonce stores a single-use login nonce for a wallet in memory with an expiry.
+// Nonces are deliberately not written to Firestore: /api/nonce is unauthenticated, and
+// persisting it would create `users` documents for arbitrary wallet addresses.
+// An empty nonce clears the entry.
 func SetNonce(wallet string, nonce string) error {
 	key := strings.ToLower(strings.TrimSpace(wallet))
 	if key == "" {
 		return errors.New("wallet required")
 	}
-	if config.FirestoreClient != nil {
-		ctx := context.Background()
-		doc := config.FirestoreClient.Collection("users").Doc(key)
-		_, err := doc.Set(ctx, map[string]interface{}{"nonce": nonce}, firestore.MergeAll)
-		if err != nil {
-			utils.Logger.WithField("wallet", key).WithField("error", err).Warn("failed to set nonce in firestore; using in-memory")
-		}
-	}
+	now := nowFunc()
 
 	userNoncesMu.Lock()
-	userNonces[key] = nonce
-	userNoncesMu.Unlock()
+	defer userNoncesMu.Unlock()
+	// prune expired entries so unauthenticated nonce requests cannot grow the map without bound
+	for k, v := range userNonces {
+		if now.Sub(v.issuedAt) > NonceTTL {
+			delete(userNonces, k)
+		}
+	}
+	if nonce == "" {
+		delete(userNonces, key)
+		return nil
+	}
+	userNonces[key] = nonceEntry{value: nonce, issuedAt: now}
 	return nil
 }
 
-// GetNonce retrieves the stored nonce for a wallet
+// GetNonce retrieves the stored nonce for a wallet. Expired nonces are treated as absent.
 func GetNonce(wallet string) (string, bool) {
 	key := strings.ToLower(strings.TrimSpace(wallet))
 	if key == "" {
 		return "", false
 	}
-	if config.FirestoreClient != nil {
-		ctx := context.Background()
-		doc := config.FirestoreClient.Collection("users").Doc(key)
-		snap, err := doc.Get(ctx)
-		if err == nil && snap.Exists() {
-			data := snap.Data()
-			if v, ok := data["nonce"].(string); ok {
-				return v, true
-			}
-		}
-	}
-
 	userNoncesMu.RLock()
-	n, ok := userNonces[key]
+	entry, ok := userNonces[key]
 	userNoncesMu.RUnlock()
-	if ok {
-		return n, true
+	if !ok || nowFunc().Sub(entry.issuedAt) > NonceTTL {
+		return "", false
 	}
-	return "", false
+	return entry.value, true
+}
+
+// ConsumeNonce removes the wallet's nonce so it cannot be used twice.
+func ConsumeNonce(wallet string) {
+	_ = SetNonce(wallet, "")
+}
+
+var (
+	// ErrNonceMissing means no unexpired nonce exists for the wallet.
+	ErrNonceMissing = errors.New("nonce missing or expired")
+	// ErrNonceMismatch means a nonce exists but the signed message is not it.
+	ErrNonceMismatch = errors.New("nonce mismatch")
+)
+
+// TakeNonce checks that message is the wallet's current unexpired nonce and deletes it,
+// both under one lock. A separate GetNonce + ConsumeNonce would let two concurrent logins
+// with the same signed nonce both pass the check before either deletes it.
+// On mismatch the nonce is kept, so a malformed request cannot cancel a pending login.
+func TakeNonce(wallet, message string) error {
+	key := strings.ToLower(strings.TrimSpace(wallet))
+	if key == "" {
+		return ErrNonceMissing
+	}
+	userNoncesMu.Lock()
+	defer userNoncesMu.Unlock()
+	entry, ok := userNonces[key]
+	if !ok || nowFunc().Sub(entry.issuedAt) > NonceTTL {
+		delete(userNonces, key)
+		return ErrNonceMissing
+	}
+	if entry.value != message {
+		return ErrNonceMismatch
+	}
+	delete(userNonces, key)
+	return nil
 }

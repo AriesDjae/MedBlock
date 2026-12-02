@@ -3,6 +3,7 @@ package controllers
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -28,6 +29,10 @@ func RequestNonce(c *gin.Context) {
     var nr NonceRequest
     if err := c.ShouldBindJSON(&nr); err != nil || nr.Wallet == "" {
         c.JSON(http.StatusBadRequest, gin.H{"error": "wallet required"})
+        return
+    }
+    if !utils.IsWalletAddress(nr.Wallet) {
+        c.JSON(http.StatusBadRequest, gin.H{"error": "invalid wallet address"})
         return
     }
 
@@ -63,6 +68,19 @@ func Register(c *gin.Context) {
         return
     }
 
+    // the signed message must name this wallet and be fresh, so old or foreign signatures cannot be replayed
+    if err := utils.ValidateRegisterMessage(message, wallet, time.Now()); err != nil {
+        utils.Logger.WithField("wallet", wallet).WithField("error", err).Warn("rejected register message")
+        c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired registration message"})
+        return
+    }
+
+    // never overwrite an existing account: re-registering would reset a doctor's role to patient
+    if services.IsRegistered(wallet) {
+        c.JSON(http.StatusConflict, gin.H{"error": "wallet already registered"})
+        return
+    }
+
     var body AuthRequest
     _ = c.ShouldBindJSON(&body)
 
@@ -93,24 +111,22 @@ func Login(c *gin.Context) {
         return
     }
 
-    // check stored nonce (must match message)
-    if stored, ok := services.GetNonce(strings.ToLower(wallet)); ok {
-        if stored == "" || stored != message {
-            utils.Logger.WithField("wallet", wallet).Warn("nonce mismatch or expired")
-            c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired nonce"})
+    // check stored nonce (must match message, single use, expires after services.NonceTTL)
+    // TakeNonce checks and deletes in one step, so the same signed nonce can never be used twice,
+    // even by two concurrent requests
+    if err := services.TakeNonce(wallet, message); err != nil {
+        if errors.Is(err, services.ErrNonceMissing) {
+            utils.Logger.WithField("wallet", wallet).Warn("no valid nonce found for wallet")
+            c.JSON(http.StatusUnauthorized, gin.H{"error": "nonce missing or expired; request a new nonce"})
             return
         }
-    } else {
-        utils.Logger.WithField("wallet", wallet).Warn("no nonce found for wallet")
-        c.JSON(http.StatusBadRequest, gin.H{"error": "please request nonce before login"})
+        utils.Logger.WithField("wallet", wallet).Warn("nonce mismatch")
+        c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired nonce"})
         return
     }
 
-    if u, ok := services.GetUserByWallet(wallet); ok {
+    if u, ok := services.GetUserByWallet(wallet); ok && strings.TrimSpace(u.Role) != "" {
         utils.Logger.WithField("wallet", wallet).Info("user login successful")
-
-        // clear nonce
-        _ = services.SetNonce(strings.ToLower(wallet), "")
 
         // update last_login in firestore if available
         _ = services.UpdateLastLogin(wallet)
