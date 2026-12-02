@@ -17,8 +17,11 @@ func main() {
 	// init structured logger
 	utils.InitLogger()
 
-	// fail fast if JWT_SECRET is not configured
+	// fail fast if required security secrets are not configured
 	if err := utils.MustValidateJWTSecret(); err != nil {
+		utils.Logger.Fatalf("startup failed: %v", err)
+	}
+	if _, err := utils.LoadEncryptionKey(); err != nil {
 		utils.Logger.Fatalf("startup failed: %v", err)
 	}
 
