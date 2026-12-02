@@ -8,6 +8,7 @@ import (
 	"be/config"
 	"be/middlewares"
 	"be/routes"
+	"be/services"
 	"be/utils"
 )
 
@@ -26,6 +27,7 @@ func main() {
 	}
 
 	config.InitBlockchain()
+	services.InitPatientAccessChecker()
 
 	// init firebase/firestore when available
 	firebaseApp := config.InitFirebase()
