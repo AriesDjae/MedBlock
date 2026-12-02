@@ -159,3 +159,31 @@ func TestJWTAuthMiddleware_ValidTokenAndRequireRole(t *testing.T) {
 		t.Fatalf("expected 403 for patient on doctor-only route, got %d", w2.Code)
 	}
 }
+
+// A token without exp would never expire, so a leaked token would work forever.
+// The control case (same claims plus exp) proves the 401 comes from the missing exp alone.
+func TestJWTAuthMiddleware_TokenWithoutExpRejected(t *testing.T) {
+	secret := "unit-test-secret-32-chars-minimum!!"
+	t.Setenv("JWT_SECRET", secret)
+
+	r := gin.New()
+	r.GET("/protected", JWTAuthMiddleware(), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+	call := func(claims jwt.MapClaims) int {
+		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		req.Header.Set("Authorization", "Bearer "+makeTestJWT(t, secret, jwt.SigningMethodHS256, claims))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	base := jwt.MapClaims{"wallet": "0xAbCdEf0123456789012345678901234567890123", "role": "doctor"}
+	if got := call(base); got != http.StatusUnauthorized {
+		t.Fatalf("token without exp: want 401, got %d", got)
+	}
+	withExp := jwt.MapClaims{"wallet": base["wallet"], "role": base["role"], "exp": time.Now().Add(time.Hour).Unix()}
+	if got := call(withExp); got != http.StatusOK {
+		t.Fatalf("control token with exp: want 200, got %d", got)
+	}
+}
