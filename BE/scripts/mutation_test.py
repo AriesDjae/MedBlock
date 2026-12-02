@@ -1,0 +1,169 @@
+"""Mutation test for Medblock BE.
+
+For each mutant: export BE from a git revision into a fresh temp dir, apply the edits
+(each `old` must occur exactly once), build, then run `go test ./...`.
+  CAUGHT   = build ok, tests fail
+  SURVIVED = build ok, tests pass   (the regression goes unnoticed)
+  INVALID  = mutant does not compile, or an edit did not match
+Never touches the working tree. .env and credential files are excluded from the export.
+
+usage: python BE/scripts/mutation_test.py <repo> <rev> <go.exe> [mutant-id ...]
+"""
+import io, os, shutil, subprocess, sys, tarfile, tempfile
+
+MUTANTS = [
+    # --- the 7 survivors from the Antigravity review ---
+    ("P1-exp", "P1 token tanpa exp diterima", [
+        ("utils/jwt.go", "\t\tjwt.WithExpirationRequired(),\n", ""),
+        ("utils/jwt.go", "if err != nil || exp == nil || time.Now().After(exp.Time) {",
+                         "if err != nil || (exp != nil && time.Now().After(exp.Time)) {"),
+    ]),
+    ("P2", "P2 GET mengembalikan semua rekam medis", [
+        ("controllers/medical_controller.go",
+         "records := services.GetMedicalRecordsForWallet(wallet, role)",
+         "records := services.GetAllMedicalRecords()"),
+    ]),
+    ("P3", "P3 doctor_address diambil dari body", [
+        ("controllers/medical_controller.go",
+         "\trecord.DoctorAddress = wallet\n",
+         "\tif record.DoctorAddress == \"\" {\n\t\trecord.DoctorAddress = wallet\n\t}\n"),
+    ]),
+    ("P4-record", "P4 RequireRole dihapus dari POST /medical-record", [
+        ("routes/routes.go",
+         'api.POST("/medical-record", middlewares.RequireRole("doctor"), controllers.CreateMedicalRecord)',
+         'api.POST("/medical-record", controllers.CreateMedicalRecord)'),
+    ]),
+    ("P4-upload", "P4 RequireRole dihapus dari POST /ipfs/upload", [
+        ("routes/ipfs_route.go",
+         'ipfs.POST("/upload", middlewares.RequireRole("doctor"), controllers.UploadToIPFS)',
+         'ipfs.POST("/upload", controllers.UploadToIPFS)'),
+    ]),
+    ("P10-size", "P10 batas ukuran upload dihapus (semua lapis)", [
+        ("controllers/ipfs_controller.go",
+         "\tc.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxIPFSUploadSize+(1<<20))\n", ""),
+        ("controllers/ipfs_controller.go", "\tif file.Size > MaxIPFSUploadSize {", "\tif false {"),
+        ("controllers/ipfs_controller.go", "\tif int64(len(data)) > MaxIPFSUploadSize {", "\tif false {"),
+        ("controllers/ipfs_controller.go", "io.ReadAll(io.LimitReader(f, MaxIPFSUploadSize+1))", "io.ReadAll(f)"),
+    ]),
+    # --- the 5 the review says were already caught ---
+    ("P1-alg", "P1 HMAC selain HS256 diterima", [
+        ("utils/jwt.go", "\t\tjwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),\n", ""),
+        ("utils/jwt.go", "!ok || t.Method.Alg() != jwt.SigningMethodHS256.Alg()", "!ok"),
+    ]),
+    ("P5", "P5 diagnosis kembali ditulis ke Firestore", [
+        ("services/medical_service.go", '\t\t"hash":            hash,\n',
+         '\t\t"hash":            hash,\n\t\t"diagnosis": record.Diagnosis,\n'),
+    ]),
+    ("P6", "P6 fallback kunci bawaan dikembalikan", [
+        ("utils/crypto.go", 'return nil, errors.New("ENCRYPTION_KEY environment variable is required")',
+         'raw = base64.StdEncoding.EncodeToString([]byte("medblock-default-encryption-key!"))'),
+    ]),
+    ("P8", "P8 cek panjang tanda tangan dihapus", [
+        ("utils/eth.go", "if len(sigHex) != 130 {", "if false {"),
+        ("utils/eth.go", "if len(sig) != 65 {", "if false {"),
+    ]),
+    ("P10-cid", "P10 validasi CID dihapus", [
+        ("controllers/ipfs_controller.go", "if !IsValidIPFSCID(hash) {", "if false {"),
+    ]),
+    # --- extra: P10 partial, P11 and the patient-grant fix from this branch ---
+    ("P10-body", "P10 hanya MaxBytesReader dihapus (body tak terbatas)", [
+        ("controllers/ipfs_controller.go",
+         "\tc.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxIPFSUploadSize+(1<<20))\n", ""),
+    ]),
+    ("P11-regmsg", "P11 pesan register tidak divalidasi", [
+        ("controllers/auth_controller.go",
+         "if err := utils.ValidateRegisterMessage(message, wallet, time.Now()); err != nil {",
+         "if err := error(nil); err != nil {"),
+    ]),
+    ("P11-overwrite", "P11 register boleh menimpa akun", [
+        ("controllers/auth_controller.go", "if services.IsRegistered(wallet) {", "if false {"),
+    ]),
+    ("P11-ttl", "P11 nonce login tanpa masa berlaku", [
+        ("services/user_service.go",
+         "\tif !ok || nowFunc().Sub(entry.issuedAt) > NonceTTL {\n\t\tdelete(userNonces, key)",
+         "\tif !ok {\n\t\tdelete(userNonces, key)"),
+    ]),
+    ("P11-reuse", "P11 nonce login tidak dihapus setelah dipakai", [
+        ("services/user_service.go",
+         "\t\treturn ErrNonceMismatch\n\t}\n\tdelete(userNonces, key)\n",
+         "\t\treturn ErrNonceMismatch\n\t}\n"),
+    ]),
+    ("GRANT-skip", "Izin pasien tidak dicek (dokter tulis ke pasien mana pun)", [
+        ("controllers/medical_controller.go", "\tif !allowed {", "\tif !allowed && false {"),
+    ]),
+    ("GRANT-failopen", "Izin pasien fail-open saat RPC tidak tersedia", [
+        ("services/blockchain_service.go", "\tif c == nil {\n\t\treturn false, ErrAccessCheckUnavailable",
+         "\tif c == nil {\n\t\treturn true, nil"),
+    ]),
+    ("GRANT-args", "Argumen access() tertukar (doctor, patient)", [
+        ("services/blockchain_service.go", 'parsedAccessABI.Pack("access", patient, doctor)',
+         'parsedAccessABI.Pack("access", doctor, patient)'),
+    ]),
+    ("GRANT-addr", "Format patient_address tidak divalidasi", [
+        ("controllers/medical_controller.go", "\tif !utils.IsWalletAddress(record.PatientAddress) {", "\tif false {"),
+    ]),
+]
+
+SKIP_EXPORT = (".env", "firebase.json", "serviceaccount")
+
+
+def export(repo, rev, dest):
+    data = subprocess.run(["git", "-C", repo, "archive", "--format=tar", rev, "BE"],
+                          check=True, capture_output=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(data)) as tf:
+        members = [m for m in tf.getmembers()
+                   if not any(s in os.path.basename(m.name).lower() for s in SKIP_EXPORT)]
+        tf.extractall(dest, members=members, filter="data")
+    return os.path.join(dest, "BE")
+
+
+def apply(be, edits):
+    for rel, old, new in edits:
+        p = os.path.join(be, rel)
+        with open(p, encoding="utf-8", newline="") as f:
+            src = f.read().replace("\r\n", "\n")
+        n = src.count(old)
+        if n != 1:
+            return f"edit in {rel} matched {n} times"
+        with open(p, "w", encoding="utf-8", newline="\n") as f:
+            f.write(src.replace(old, new))
+    return None
+
+
+def run(go, be, *args):
+    env = dict(os.environ, GOTOOLCHAIN="local", GOFLAGS="-count=1")
+    return subprocess.run([go, *args], cwd=be, env=env, capture_output=True, text=True)
+
+
+def main():
+    repo, rev, go = sys.argv[1:4]
+    only = set(sys.argv[4:])
+    results = []
+    for mid, desc, edits in MUTANTS:
+        if only and mid not in only:
+            continue
+        tmp = tempfile.mkdtemp(prefix="mut-")
+        try:
+            be = export(repo, rev, tmp)
+            err = apply(be, edits)
+            if err:
+                status, detail = "INVALID", err
+            elif (b := run(go, be, "build", "./...")).returncode != 0:
+                status, detail = "INVALID", b.stderr.strip().splitlines()[-1:]
+            else:
+                t = run(go, be, "test", "./...")
+                fails = [l for l in t.stdout.splitlines() if l.startswith("--- FAIL") or l.startswith("FAIL\t")]
+                status = "CAUGHT" if t.returncode != 0 else "SURVIVED"
+                detail = "; ".join(l.split("--- FAIL: ")[-1].split(" ")[0] for l in fails if l.startswith("--- FAIL"))[:160]
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        results.append((mid, desc, status, detail))
+        print(f"{status:8} {mid:15} {desc}  {detail}", flush=True)
+    caught = sum(r[2] == "CAUGHT" for r in results)
+    print(f"\n{caught}/{len(results)} caught, "
+          f"{sum(r[2] == 'SURVIVED' for r in results)} survived, "
+          f"{sum(r[2] == 'INVALID' for r in results)} invalid  (rev {rev})")
+
+
+if __name__ == "__main__":
+    main()
