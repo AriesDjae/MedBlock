@@ -1,9 +1,9 @@
 package controllers
 
 import (
-	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 
 	"be/services"
 	"be/utils"
@@ -11,47 +11,42 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func UploadToIPFS(c *gin.Context) {
-	// FORCE LOGGING - Pastikan ini muncul di console
-	fmt.Println("========================================")
-	fmt.Println("IPFS UPLOAD ENDPOINT CALLED!")
-	fmt.Println("========================================")
-	
-	utils.Logger.Info("========================================")
-	utils.Logger.Info("IPFS UPLOAD ENDPOINT CALLED!")
-	utils.Logger.Info("========================================")
-	
-	// Log headers untuk debugging
-	utils.Logger.WithFields(map[string]interface{}{
-		"content-type": c.GetHeader("Content-Type"),
-		"x-message":    c.GetHeader("X-Message"),
-		"x-signature":  c.GetHeader("X-Signature") != "",
-		"method":       c.Request.Method,
-		"path":         c.Request.URL.Path,
-	}).Info("ipfs: request headers")
+// MaxIPFSUploadSize caps uploaded files at 10 MB to prevent memory exhaustion.
+const MaxIPFSUploadSize int64 = 10 << 20
 
-	fmt.Printf("Content-Type: %s\n", c.GetHeader("Content-Type"))
-	
+// ipfsCIDPattern matches valid CIDv0 (Qm + 44 base58btc chars) or CIDv1 base32 (b + 50..128 base32 chars).
+var ipfsCIDPattern = regexp.MustCompile(`^((Qm[1-9A-HJ-NP-Za-km-z]{44})|(b[a-z2-7]{50,128}))$`)
+
+// IsValidIPFSCID validates an IPFS Content Identifier to prevent SSRF and path traversal.
+func IsValidIPFSCID(cid string) bool {
+	return ipfsCIDPattern.MatchString(cid)
+}
+
+func UploadToIPFS(c *gin.Context) {
 	wallet := c.GetString("wallet_address")
-	fmt.Printf("Wallet: %s\n", wallet)
-	utils.Logger.WithField("wallet", wallet).Info("ipfs: upload request received from wallet")
+	utils.Logger.WithField("wallet", wallet).Info("ipfs: upload request received")
+
+	// Cap total request body (10 MB file + 1 MB multipart overhead)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxIPFSUploadSize+(1<<20))
 
 	file, err := c.FormFile("file")
 	if err != nil {
 		utils.Logger.WithFields(map[string]interface{}{
-			"error":        err.Error(),
-			"wallet":       wallet,
-			"content-type": c.GetHeader("Content-Type"),
-		}).Error("ipfs: upload missing file - FormFile error")
-		c.JSON(400, gin.H{
-			"error":     "file required: " + err.Error(),
-			"message":   "Make sure to send file as multipart/form-data",
-			"content_type": c.GetHeader("Content-Type"),
+			"error":  err.Error(),
+			"wallet": wallet,
+		}).Warn("ipfs: invalid or oversized upload request")
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "file required or request exceeds 10 MB limit",
 		})
 		return
 	}
 
-	utils.Logger.WithField("filename", file.Filename).Info("ipfs: file received from form")
+	if file.Size > MaxIPFSUploadSize {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{
+			"error": "file exceeds maximum allowed size of 10 MB",
+		})
+		return
+	}
 
 	f, err := file.Open()
 	if err != nil {
@@ -59,55 +54,49 @@ func UploadToIPFS(c *gin.Context) {
 			"error":    err.Error(),
 			"filename": file.Filename,
 		}).Error("ipfs: failed to open file")
-		c.JSON(500, gin.H{"error": "failed to open file: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to open file"})
 		return
 	}
 	defer f.Close()
 
-	data, err := io.ReadAll(f)
+	data, err := io.ReadAll(io.LimitReader(f, MaxIPFSUploadSize+1))
 	if err != nil {
 		utils.Logger.WithFields(map[string]interface{}{
 			"error":    err.Error(),
 			"filename": file.Filename,
 		}).Error("ipfs: failed to read file")
-		c.JSON(500, gin.H{"error": "failed to read file: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read file"})
+		return
+	}
+	if int64(len(data)) > MaxIPFSUploadSize {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{
+			"error": "file exceeds maximum allowed size of 10 MB",
+		})
 		return
 	}
 
-	fmt.Printf("File read: %s, size: %d bytes\n", file.Filename, len(data))
-	utils.Logger.WithFields(map[string]interface{}{
-		"filename": file.Filename,
-		"size":     len(data),
-		"wallet":   wallet,
-	}).Info("ipfs: file read successfully, starting encryption and upload")
-
-	fmt.Println("Starting encryption and upload to Pinata...")
-	cipherData, err := services.EncryptAndUpload(data, file.Filename)
+	ipfsHash, err := services.EncryptAndUpload(data, file.Filename)
 	if err != nil {
-		fmt.Printf("ERROR: Upload failed - %s\n", err.Error())
 		utils.Logger.WithFields(map[string]interface{}{
 			"error":    err.Error(),
 			"wallet":   wallet,
 			"filename": file.Filename,
 			"size":     len(data),
 		}).Error("ipfs: encrypt/upload failed")
-		c.JSON(500, gin.H{
-			"error":   "failed to upload to IPFS: " + err.Error(),
-			"message": "Check Pinata credentials and network connection",
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "failed to upload to IPFS",
 		})
 		return
 	}
 
-	fmt.Printf("SUCCESS! IPFS Hash: %s\n", cipherData)
-	fmt.Println("========================================")
 	utils.Logger.WithFields(map[string]interface{}{
-		"ipfsHash": cipherData,
+		"ipfsHash": ipfsHash,
 		"wallet":   wallet,
 		"filename": file.Filename,
 	}).Info("ipfs: file uploaded successfully to Pinata")
 
-	c.JSON(200, gin.H{
-		"ipfsHash": cipherData,
+	c.JSON(http.StatusOK, gin.H{
+		"ipfsHash": ipfsHash,
 		"message":  "File uploaded successfully to IPFS Pinata",
 		"filename": file.Filename,
 	})
@@ -115,12 +104,18 @@ func UploadToIPFS(c *gin.Context) {
 
 func GetFromIPFS(c *gin.Context) {
 	hash := c.Param("hash")
+	if !IsValidIPFSCID(hash) {
+		utils.Logger.WithField("hash", hash).Warn("ipfs: invalid CID rejected")
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid IPFS CID format"})
+		return
+	}
+
 	utils.Logger.WithField("hash", hash).Info("ipfs: get request")
 
 	data, err := services.FetchFromIPFS(hash)
 	if err != nil {
 		utils.Logger.WithField("error", err).Error("ipfs: fetch failed")
-		c.JSON(500, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to fetch from IPFS"})
 		return
 	}
 
