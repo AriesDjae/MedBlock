@@ -8,7 +8,6 @@ import BlockchainExplorer from './pages/BlockchainExplorer';
 import LoginPage from './pages/LoginPage';
 import RegistrationPage from './pages/RegistrationPage';
 import PatientConsentPage from './pages/Patient/PatientConsentPage';
-import ContractTestPage from './pages/ContractTestPage';
 import RecordExplorer from './pages/Doctor/RecordExplorer';
 
 function App() {
@@ -26,7 +25,6 @@ function App() {
               <Route path="/doctor-records" element={<RecordExplorer />} />
               <Route path="/consent" element={<PatientConsentPage />} />
               <Route path="/explorer" element={<BlockchainExplorer />} />
-              <Route path="/test-contract" element={<ContractTestPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </div>
