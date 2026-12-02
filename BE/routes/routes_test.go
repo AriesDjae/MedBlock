@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -217,5 +218,73 @@ func TestCreateMedicalRecord_DoctorFromTokenNotBody(t *testing.T) {
 	}
 	if n := len(recordsFor(impersonated, "doctor")); n != 0 {
 		t.Fatalf("impersonated doctor must not own the record, owns %d", n)
+	}
+}
+
+// P4: only the doctor role may create records, through the real route table. The patient
+// below even has an on-chain grant (anyone can call registerDoctor on the contract), so only
+// RequireRole stands between it and writing records.
+func TestCreateMedicalRecord_PatientRoleForbidden(t *testing.T) {
+	r := newRouter(t)
+	caller, patient := newWallet(t), newWallet(t)
+	restore := services.SetPatientAccessChecker(grants{patient: {caller: true}})
+	defer restore()
+
+	w := doJSON(r, http.MethodPost, "/api/medical-record", tokenFor(t, caller, "patient"),
+		map[string]string{"patient_address": patient, "diagnosis": "d", "treatment": "t"})
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("patient role: want 403, got %d %s", w.Code, w.Body.String())
+	}
+	if n := len(recordsFor(patient, "patient")); n != 0 {
+		t.Fatalf("patient role must not store a record, stored %d", n)
+	}
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// upload streams a multipart body with a file of size bytes to POST /api/ipfs/upload and
+// reports how many body bytes the server read.
+func upload(t *testing.T, r *gin.Engine, token string, size int64) (*httptest.ResponseRecorder, int64) {
+	t.Helper()
+	const boundary = "medblock-test-boundary"
+	head := "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"f.bin\"\r\n" +
+		"Content-Type: application/octet-stream\r\n\r\n"
+	tail := "\r\n--" + boundary + "--\r\n"
+	body := &countingReader{r: io.MultiReader(strings.NewReader(head), io.LimitReader(zeroReader{}, size), strings.NewReader(tail))}
+	req := httptest.NewRequest(http.MethodPost, "/api/ipfs/upload", body)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary="+boundary)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w, body.n
+}
+
+// P4: only the doctor role may upload to IPFS.
+func TestIPFSUpload_PatientRoleForbidden(t *testing.T) {
+	r := newRouter(t)
+	if w, _ := upload(t, r, tokenFor(t, newWallet(t), "patient"), 16); w.Code != http.StatusForbidden {
+		t.Fatalf("patient role upload: want 403, got %d %s", w.Code, w.Body.String())
+	}
+	// control: a doctor passes RBAC (it then fails at encryption, since ENCRYPTION_KEY is unset)
+	if w, _ := upload(t, r, tokenFor(t, newWallet(t), "doctor"), 16); w.Code == http.StatusForbidden || w.Code == http.StatusUnauthorized {
+		t.Fatalf("doctor upload must pass auth and RBAC, got %d", w.Code)
 	}
 }
