@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"be/config"
@@ -11,11 +12,13 @@ import (
 	"be/utils"
 )
 
-// Simple in-memory store for development (fallback)
-var inMemoryStore []models.MedicalRecord
-
-// doctorConsent maps patient_address (lowercase) -> set of authorized doctor_address (lowercase).
-var doctorConsent map[string]map[string]bool
+var (
+	medicalStoreMu sync.RWMutex
+	// Simple in-memory store for development (fallback)
+	inMemoryStore []models.MedicalRecord
+	// doctorConsent maps patient_address (lowercase) -> set of authorized doctor_address (lowercase).
+	doctorConsent map[string]map[string]bool
+)
 
 func init() {
 	inMemoryStore = make([]models.MedicalRecord, 0)
@@ -64,7 +67,9 @@ func SaveAndReturnHash(record models.MedicalRecord) (string, string, error) {
 	}
 
 	// append to in-memory store after ipfsHash is populated
+	medicalStoreMu.Lock()
 	inMemoryStore = append(inMemoryStore, record)
+	medicalStoreMu.Unlock()
 
 	// persist non-sensitive metadata only to Firestore when available
 	if config.FirestoreClient != nil {
@@ -83,9 +88,12 @@ func SaveAndReturnHash(record models.MedicalRecord) (string, string, error) {
 }
 
 func GetAllMedicalRecords() []models.MedicalRecord {
-	utils.Logger.WithField("count", len(inMemoryStore)).Info("GetAllMedicalRecords")
+	medicalStoreMu.RLock()
 	out := make([]models.MedicalRecord, len(inMemoryStore))
 	copy(out, inMemoryStore)
+	medicalStoreMu.RUnlock()
+
+	utils.Logger.WithField("count", len(out)).Info("GetAllMedicalRecords")
 	return out
 }
 
@@ -96,29 +104,40 @@ func GrantDoctorConsent(patient, doctor string) {
 	if p == "" || d == "" {
 		return
 	}
+	medicalStoreMu.Lock()
 	if doctorConsent[p] == nil {
 		doctorConsent[p] = make(map[string]bool)
 	}
 	doctorConsent[p][d] = true
+	medicalStoreMu.Unlock()
 }
 
 // RevokeDoctorConsent revokes off-chain consent for a doctor.
 func RevokeDoctorConsent(patient, doctor string) {
 	p := strings.ToLower(strings.TrimSpace(patient))
 	d := strings.ToLower(strings.TrimSpace(doctor))
+	medicalStoreMu.Lock()
 	if doctors, ok := doctorConsent[p]; ok {
 		delete(doctors, d)
 	}
+	medicalStoreMu.Unlock()
 }
 
-// HasDoctorConsent checks whether a patient has granted consent to a doctor.
-func HasDoctorConsent(patient, doctor string) bool {
+func hasDoctorConsentLocked(patient, doctor string) bool {
 	p := strings.ToLower(strings.TrimSpace(patient))
 	d := strings.ToLower(strings.TrimSpace(doctor))
 	if doctors, ok := doctorConsent[p]; ok {
 		return doctors[d]
 	}
 	return false
+}
+
+// HasDoctorConsent checks whether a patient has granted consent to a doctor.
+func HasDoctorConsent(patient, doctor string) bool {
+	medicalStoreMu.RLock()
+	allowed := hasDoctorConsentLocked(patient, doctor)
+	medicalStoreMu.RUnlock()
+	return allowed
 }
 
 // GetMedicalRecordsForWallet returns only records authorized for the authenticated wallet & role:
@@ -132,10 +151,13 @@ func GetMedicalRecordsForWallet(wallet, role string) []models.MedicalRecord {
 		return filtered
 	}
 
+	medicalStoreMu.RLock()
+	defer medicalStoreMu.RUnlock()
+
 	for _, rec := range inMemoryStore {
 		switch r {
 		case "doctor":
-			if strings.EqualFold(rec.DoctorAddress, w) || HasDoctorConsent(rec.PatientAddress, w) {
+			if strings.EqualFold(rec.DoctorAddress, w) || hasDoctorConsentLocked(rec.PatientAddress, w) {
 				filtered = append(filtered, rec)
 			}
 		default:
@@ -146,4 +168,12 @@ func GetMedicalRecordsForWallet(wallet, role string) []models.MedicalRecord {
 	}
 
 	return filtered
+}
+
+// ResetMedicalStoreForTest clears in-memory records and consent maps for isolated unit tests.
+func ResetMedicalStoreForTest() {
+	medicalStoreMu.Lock()
+	inMemoryStore = make([]models.MedicalRecord, 0)
+	doctorConsent = make(map[string]map[string]bool)
+	medicalStoreMu.Unlock()
 }
