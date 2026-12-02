@@ -21,7 +21,7 @@ func RegisterRoutes(r *gin.Engine) {
 	api := r.Group("/api")
 	api.Use(middlewares.JWTAuthMiddleware())
 	{
-		api.POST("/medical-record", controllers.CreateMedicalRecord)
+		api.POST("/medical-record", middlewares.RequireRole("doctor"), controllers.CreateMedicalRecord)
 		api.GET("/medical-record", controllers.GetMedicalRecords)
 	}
 }
