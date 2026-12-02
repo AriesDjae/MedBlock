@@ -17,24 +17,41 @@ export function clearAuthToken(): void {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
 }
 
-function isTokenValid(token: string): boolean {
+function decodeTokenPayload(token: string): { exp?: unknown; wallet?: unknown } | null {
   try {
     const parts = token.split(".");
-    if (parts.length !== 3) return false;
+    if (parts.length !== 3) return null;
     const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    const payload = JSON.parse(atob(base64));
-    if (typeof payload.exp !== "number") return false;
-    return payload.exp * 1000 > Date.now() + 5000;
+    return JSON.parse(atob(base64));
   } catch {
-    return false;
+    return null;
   }
+}
+
+/**
+ * A cached token is reusable only if it has not expired and, when the active wallet is known,
+ * it was issued for that wallet. Without the wallet check, switching MetaMask accounts would keep
+ * sending the previous account's token.
+ */
+function isTokenValid(token: string, activeWallet?: string): boolean {
+  const payload = decodeTokenPayload(token);
+  if (!payload || typeof payload.exp !== "number") return false;
+  if (payload.exp * 1000 <= Date.now() + 5000) return false;
+  if (activeWallet) {
+    return (
+      typeof payload.wallet === "string" &&
+      payload.wallet.toLowerCase() === activeWallet.toLowerCase()
+    );
+  }
+  return true;
 }
 
 async function getBearerHeaders(signer?: JsonRpcSigner): Promise<Record<string, string>> {
   let token = getAuthToken();
-  if (!token || !isTokenValid(token)) {
+  const activeWallet = signer ? await signer.getAddress() : undefined;
+  if (!token || !isTokenValid(token, activeWallet)) {
+    clearAuthToken();
     if (!signer) {
-      clearAuthToken();
       throw new Error("Session expired or missing. Please login again.");
     }
     const loginRes = await loginUser(signer);
