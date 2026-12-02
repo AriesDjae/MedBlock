@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	jwt "github.com/golang-jwt/jwt/v5"
 
+	"be/controllers"
 	"be/models"
 	"be/services"
 )
@@ -286,5 +287,27 @@ func TestIPFSUpload_PatientRoleForbidden(t *testing.T) {
 	// control: a doctor passes RBAC (it then fails at encryption, since ENCRYPTION_KEY is unset)
 	if w, _ := upload(t, r, tokenFor(t, newWallet(t), "doctor"), 16); w.Code == http.StatusForbidden || w.Code == http.StatusUnauthorized {
 		t.Fatalf("doctor upload must pass auth and RBAC, got %d", w.Code)
+	}
+}
+
+// P10: a file one byte over 10 MB is rejected with 413 before encryption/upload.
+func TestIPFSUpload_FileOverLimitRejected(t *testing.T) {
+	r := newRouter(t)
+	w, _ := upload(t, r, tokenFor(t, newWallet(t), "doctor"), controllers.MaxIPFSUploadSize+1)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("10 MB + 1 byte: want 413, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+// P10: a huge body is cut off at the limit instead of being read (and buffered) in full.
+func TestIPFSUpload_HugeBodyNotReadPastLimit(t *testing.T) {
+	r := newRouter(t)
+	const sent = 30 << 20
+	w, read := upload(t, r, tokenFor(t, newWallet(t), "doctor"), sent)
+	if w.Code != http.StatusBadRequest && w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("30 MB body: want 400 or 413, got %d %s", w.Code, w.Body.String())
+	}
+	if maxRead := controllers.MaxIPFSUploadSize + (1 << 20) + 1; read > maxRead {
+		t.Fatalf("server read %d bytes of a %d-byte body; must stop at %d", read, sent, maxRead)
 	}
 }
