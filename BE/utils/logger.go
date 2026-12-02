@@ -7,7 +7,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-var Logger *log.Logger
+var Logger = log.New()
 
 func InitLogger() {
     logger := log.New()

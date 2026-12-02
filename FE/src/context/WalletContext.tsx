@@ -63,6 +63,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setUserRole(null);
     localStorage.removeItem('medBlockUserRole'); // <--- WIPES DISK
     localStorage.removeItem('medBlockWallet');
+    localStorage.removeItem('token');
     window.location.href = "/"; // Force redirect to home
   };
 

@@ -19,7 +19,7 @@ func RegisterRoutes(r *gin.Engine) {
 	r.POST("/api/test/ipfs-upload", controllers.TestIPFSUpload)
 
 	api := r.Group("/api")
-	api.Use(middlewares.AuthSignatureMiddleware())
+	api.Use(middlewares.JWTAuthMiddleware())
 	{
 		api.POST("/medical-record", controllers.CreateMedicalRecord)
 		api.GET("/medical-record", controllers.GetMedicalRecords)

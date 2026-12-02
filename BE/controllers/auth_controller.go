@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -116,20 +115,24 @@ func Login(c *gin.Context) {
         // update last_login in firestore if available
         _ = services.UpdateLastLogin(wallet)
 
-        // create JWT
-        secret := os.Getenv("JWT_SECRET")
-        if secret == "" {
-            secret = "dev_secret_change_me"
+        // create JWT (requires JWT_SECRET; no insecure fallback)
+        secret, err := utils.GetJWTSecret()
+        if err != nil {
+            utils.Logger.WithField("error", err).Error("JWT_SECRET not configured")
+            c.JSON(http.StatusInternalServerError, gin.H{"error": "server authentication not configured"})
+            return
         }
 
+        now := time.Now()
         claims := jwt.MapClaims{
-            "wallet": wallet,
-            "role":   u.Role,
-            "exp":    time.Now().Add(24 * time.Hour).Unix(),
+            "wallet": strings.ToLower(wallet),
+            "role":   strings.ToLower(u.Role),
+            "iat":    now.Unix(),
+            "exp":    now.Add(24 * time.Hour).Unix(),
         }
 
         token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-        signed, err := token.SignedString([]byte(secret))
+        signed, err := token.SignedString(secret)
         if err != nil {
             utils.Logger.WithField("error", err).Error("failed create jwt")
             c.JSON(http.StatusInternalServerError, gin.H{"error": "failed create token"})

@@ -39,14 +39,8 @@ func RequestLogger() gin.HandlerFunc {
             "duration": duration.String(),
         })
 
-        if wallet := c.GetHeader("X-Wallet-Address"); wallet != "" {
+        if wallet := c.GetString("wallet_address"); wallet != "" {
             entry = entry.WithField("wallet", wallet)
-        }
-        if msg := c.GetHeader("X-Message"); msg != "" {
-            entry = entry.WithField("x_message", msg)
-        }
-        if sig := c.GetHeader("X-Signature"); sig != "" {
-            entry = entry.WithField("x_signature", sig)
         }
 
         entry.Info("http_request")

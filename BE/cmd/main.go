@@ -17,6 +17,11 @@ func main() {
 	// init structured logger
 	utils.InitLogger()
 
+	// fail fast if JWT_SECRET is not configured
+	if err := utils.MustValidateJWTSecret(); err != nil {
+		utils.Logger.Fatalf("startup failed: %v", err)
+	}
+
 	config.InitBlockchain()
 
 	// init firebase/firestore when available
@@ -31,7 +36,7 @@ func main() {
 	r.Use(cors.New(cors.Config{
 		AllowOrigins:     []string{"http://localhost:5173", "http://localhost:3000"},
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "X-Wallet-Address", "X-Message", "X-Signature"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "X-Message", "X-Signature"},
 		ExposeHeaders:    []string{"Content-Length"},
 		AllowCredentials: true,
 		AllowAllOrigins:   false,
