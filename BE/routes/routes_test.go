@@ -311,3 +311,38 @@ func TestIPFSUpload_HugeBodyNotReadPastLimit(t *testing.T) {
 		t.Fatalf("server read %d bytes of a %d-byte body; must stop at %d", read, sent, maxRead)
 	}
 }
+
+// publicRoutes is every route that may be called without a JWT. Add to it only on purpose.
+var publicRoutes = map[string]bool{
+	"GET /api/services":  true,
+	"POST /api/register": true,
+	"POST /api/nonce":    true,
+	"POST /api/login":    true,
+}
+
+// P7: debug routes (/api/test/pinata, /api/test/ipfs-upload) were once registered without auth.
+// Every route outside publicRoutes must answer 401 to a request without a token, so a re-added
+// unauthenticated route fails here whatever its handler does.
+func TestOnlyAllowlistedRoutesArePublic(t *testing.T) {
+	r := newRouter(t)
+	routes := r.Routes()
+	if len(routes) == 0 {
+		t.Fatal("no routes registered")
+	}
+	for _, rt := range routes {
+		key := rt.Method + " " + rt.Path
+		if publicRoutes[key] {
+			continue
+		}
+		segs := strings.Split(rt.Path, "/")
+		for i, s := range segs {
+			if strings.HasPrefix(s, ":") || strings.HasPrefix(s, "*") {
+				segs[i] = "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG"
+			}
+		}
+		w := doJSON(r, rt.Method, strings.Join(segs, "/"), "", nil)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("%s answered %d without a token, want 401", key, w.Code)
+		}
+	}
+}
