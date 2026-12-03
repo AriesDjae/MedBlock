@@ -145,7 +145,7 @@ MUTANTS = [
         ("services/medical_service.go", '\trecord.IpfsHash = ""\n', ""),
     ]),
     ("NONCE-cap", "Batas jumlah nonce tertunda dihapus", [
-        ("services/user_service.go", "!exists && len(userNonces) >= maxPendingNonces {", "false {"),
+        ("services/user_service.go", "!exists && len(userNonces) >= maxPendingNonces {", "!exists && false {"),
     ]),
     ("NONCE-503", "Nonce dikembalikan walau tidak tersimpan", [
         ("controllers/auth_controller.go",
@@ -153,7 +153,7 @@ MUTANTS = [
          ""),
     ]),
     ("REG-name", "Panjang nama register tidak dibatasi", [
-        ("controllers/auth_controller.go", "if utf8.RuneCountInString(body.Name) > MaxUserNameLength {", "if false {"),
+        ("controllers/auth_controller.go", "if utf8.RuneCountInString(body.Name) > MaxUserNameLength {", "if utf8.RuneCountInString(body.Name) < 0 {"),
     ]),
     ("ERR-echo", "Error parser JSON dikembalikan ke klien", [
         ("controllers/medical_controller.go", '\t\t\t"error": "invalid request body",\n', '\t\t\t"error": err.Error(),\n'),
@@ -189,7 +189,17 @@ MUTANTS = [
     ]),
 ]
 
-SKIP_EXPORT = (".env", "firebase.json", "serviceaccount")
+# Secrets never leave the repo: .env and .env.<anything> except the committed .env.example (the
+# env tests read it), plus Firebase credentials. A substring match on ".env" would also drop
+# .env.example, make those tests fail for every mutant and count every mutant as CAUGHT.
+SKIP_CREDENTIALS = ("firebase.json", "serviceaccount")
+
+
+def skip_export(name):
+    base = os.path.basename(name).lower()
+    if base == ".env" or (base.startswith(".env.") and base != ".env.example"):
+        return True
+    return any(s in base for s in SKIP_CREDENTIALS)
 
 
 def export(repo, rev, dest):
@@ -197,7 +207,7 @@ def export(repo, rev, dest):
                           check=True, capture_output=True).stdout
     with tarfile.open(fileobj=io.BytesIO(data)) as tf:
         members = [m for m in tf.getmembers()
-                   if not any(s in os.path.basename(m.name).lower() for s in SKIP_EXPORT)]
+                   if not skip_export(m.name)]
         tf.extractall(dest, members=members, filter="data")
     return os.path.join(dest, "BE")
 
@@ -223,6 +233,20 @@ def run(go, be, *args):
 def main():
     repo, rev, go = sys.argv[1:4]
     only = set(sys.argv[4:])
+
+    # Baseline: the unmutated export must build and pass. Otherwise a test that fails for an
+    # unrelated reason (a missing file, a flaky test) would mark every mutant CAUGHT.
+    tmp = tempfile.mkdtemp(prefix="mut-base-")
+    try:
+        base = run(go, export(repo, rev, tmp), "test", "./...")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if base.returncode != 0:
+        print("BASELINE FAILED: unmutated tests do not pass, results would be meaningless")
+        print((base.stdout + base.stderr)[-3000:])
+        sys.exit(2)
+    print("baseline ok (unmutated tests pass)", flush=True)
+
     results = []
     for mid, desc, edits in MUTANTS:
         if only and mid not in only:
@@ -252,6 +276,8 @@ def main():
     print(f"\n{caught}/{len(results)} caught, "
           f"{sum(r[2] == 'SURVIVED' for r in results)} survived, "
           f"{sum(r[2] == 'INVALID' for r in results)} invalid  (rev {rev})")
+    if caught != len(results):
+        sys.exit(1)
 
 
 if __name__ == "__main__":
