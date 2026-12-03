@@ -18,6 +18,7 @@ func newProdRouter(t *testing.T) *gin.Engine {
 	t.Helper()
 	t.Setenv("JWT_SECRET", testJWTSecret)
 	t.Setenv("ENCRYPTION_KEY", "")
+	usePinner(t, func([]byte, string) (string, error) { return fakeCID, nil })
 	r, err := NewRouter()
 	if err != nil {
 		t.Fatal(err)

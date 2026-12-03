@@ -3,6 +3,8 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +13,20 @@ import (
 	"be/models"
 	"be/utils"
 )
+
+// ErrRecordNotPinned means the encrypted record could not be pinned to IPFS, so it was not stored.
+var ErrRecordNotPinned = errors.New("medical record could not be pinned to IPFS")
+
+// pinRecord encrypts and pins a record; replaced in tests via SetRecordPinnerForTest.
+var pinRecord = EncryptAndUpload
+
+// SetRecordPinnerForTest replaces the function that encrypts and pins records and returns a
+// function restoring the previous one.
+func SetRecordPinnerForTest(fn func(data []byte, filename string) (string, error)) (restore func()) {
+	prev := pinRecord
+	pinRecord = fn
+	return func() { pinRecord = prev }
+}
 
 var (
 	medicalStoreMu sync.RWMutex
@@ -60,20 +76,24 @@ func SaveAndReturnHash(record models.MedicalRecord) (string, string, error) {
 		return "", "", err
 	}
 
-	// Pin the record to IPFS (encrypt then upload) and store returned hash
-	var ipfsHash string
-	if ipfsData, err := json.Marshal(record); err == nil {
-		utils.Logger.WithField("hash", hash).Info("medical: pinning record to IPFS")
-		if h, err := EncryptAndUpload(ipfsData, "medical_record.json"); err != nil {
-			utils.Logger.WithField("error", err).Warn("medical: failed to pin record to Pinata")
-		} else {
-			ipfsHash = h
-			record.IpfsHash = ipfsHash
-			utils.Logger.WithField("ipfs", ipfsHash).Info("medical: record pinned")
-		}
-	} else {
-		utils.Logger.WithField("error", err).Warn("medical: failed marshal record for pinning")
+	// Pin the record to IPFS (encrypt then upload). The encrypted IPFS copy is the only durable
+	// copy of diagnosis and treatment (Firestore stores metadata only), so a failed pin must fail
+	// the request instead of reporting success with an empty ipfs_hash.
+	ipfsData, err := json.Marshal(record)
+	if err != nil {
+		return "", "", fmt.Errorf("marshal record for IPFS: %w", err)
 	}
+	utils.Logger.WithField("hash", hash).Info("medical: pinning record to IPFS")
+	ipfsHash, err := pinRecord(ipfsData, "medical_record.json")
+	if err != nil {
+		utils.Logger.WithField("error", err).Error("medical: failed to pin record to IPFS; record not stored")
+		return "", "", fmt.Errorf("%w: %v", ErrRecordNotPinned, err)
+	}
+	if ipfsHash == "" {
+		return "", "", ErrRecordNotPinned
+	}
+	record.IpfsHash = ipfsHash
+	utils.Logger.WithField("ipfs", ipfsHash).Info("medical: record pinned")
 
 	// append to in-memory store after ipfsHash is populated
 	medicalStoreMu.Lock()

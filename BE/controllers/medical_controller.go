@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -84,7 +85,11 @@ func CreateMedicalRecord(c *gin.Context) {
 	// store record and return hash and ipfs hash
 	hash, ipfsHash, err := services.SaveAndReturnHash(record)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
+		status := http.StatusInternalServerError
+		if errors.Is(err, services.ErrRecordNotPinned) {
+			status = http.StatusBadGateway // IPFS pinning failed; nothing was stored, safe to retry
+		}
+		c.JSON(status, gin.H{
 			"error": "Failed to store medical record",
 		})
 		return

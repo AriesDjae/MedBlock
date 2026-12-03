@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,12 +31,22 @@ func init() {
 	gin.SetMode(gin.TestMode)
 }
 
-// newRouter returns the production route table. ENCRYPTION_KEY is cleared so any path that
-// reaches EncryptAndUpload fails before contacting Pinata.
+// fakeCID is what the fake record pinner returns instead of pinning to Pinata.
+const fakeCID = "QmFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFake1"
+
+// usePinner replaces record pinning for the test, so no request ever reaches Pinata.
+func usePinner(t *testing.T, fn func(data []byte, filename string) (string, error)) {
+	t.Helper()
+	t.Cleanup(services.SetRecordPinnerForTest(fn))
+}
+
+// newRouter returns the production route table. Records are "pinned" by a fake that returns
+// fakeCID, and ENCRYPTION_KEY is cleared so the file upload path fails before contacting Pinata.
 func newRouter(t *testing.T) *gin.Engine {
 	t.Helper()
 	t.Setenv("JWT_SECRET", testJWTSecret)
 	t.Setenv("ENCRYPTION_KEY", "")
+	usePinner(t, func([]byte, string) (string, error) { return fakeCID, nil })
 	r := gin.New()
 	RegisterRoutes(r)
 	RegisterIPFSRoutes(r)
@@ -219,6 +230,28 @@ func TestCreateMedicalRecord_DoctorFromTokenNotBody(t *testing.T) {
 	}
 	if n := len(recordsFor(impersonated, "doctor")); n != 0 {
 		t.Fatalf("impersonated doctor must not own the record, owns %d", n)
+	}
+}
+
+// The encrypted IPFS copy is the only durable copy of diagnosis and treatment (Firestore keeps
+// metadata only). If pinning fails the request must fail and nothing may be stored; reporting
+// 200 with an empty ipfsHash told the doctor the record was saved when it lived only in memory.
+func TestCreateMedicalRecord_PinFailureIsAnErrorAndStoresNothing(t *testing.T) {
+	r := newRouter(t)
+	usePinner(t, func([]byte, string) (string, error) { return "", errors.New("pinata down") })
+	doctor, patient := newWallet(t), newWallet(t)
+	restore := services.SetPatientAccessChecker(grants{patient: {doctor: true}})
+	defer restore()
+
+	w := createRecord(t, r, doctor, patient, nil)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("pin failure: want 502, got %d %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "pinata down") {
+		t.Fatalf("upstream error must not be echoed to the client: %s", w.Body.String())
+	}
+	if n := len(recordsFor(patient, "patient")); n != 0 {
+		t.Fatalf("a record that was not pinned must not be stored, found %d", n)
 	}
 }
 
