@@ -3,6 +3,7 @@ import { FileUp, Send, AlertCircle, CheckCircle, Clock } from "lucide-react";
 import { uploadFileToIPFS } from "../services/api";
 import { getMedblocContract } from "../services/medbloc";
 import { getSigner } from "../services/web3";
+import { getErrorMessage } from "../utils/error";
 import { JsonRpcSigner } from "ethers";
 
 type RecordType = "consultation" | "diagnosis" | "prescription" | "lab_result";
@@ -80,7 +81,7 @@ export default function PatientDataRecording() {
       const signer = (await getSigner()) as JsonRpcSigner;
 
       // 2) Upload documents to IPFS Pinata (hanya file yang dipilih user)
-      let documentCids: string[] = [];
+      const documentCids: string[] = [];
 
       if (uploadedFiles.length > 0) {
         setStatus({
@@ -94,14 +95,10 @@ export default function PatientDataRecording() {
             const result = await uploadFileToIPFS(file, signer);
             documentCids.push(result.ipfsHash);
             console.log("Document uploaded successfully:", result.ipfsHash);
-          } catch (error: any) {
+          } catch (error: unknown) {
             console.error("Error uploading document:", file.name, error);
             throw new Error(
-              `Failed to upload ${file.name}: ${
-                error?.response?.data?.error ||
-                error?.message ||
-                "Unknown error"
-              }`
+              `Failed to upload ${file.name}: ${getErrorMessage(error)}`
             );
           }
         }
@@ -166,8 +163,8 @@ export default function PatientDataRecording() {
             "Please register as patient or doctor first. Go to Registration page to register."
           );
         }
-      } catch (checkError: any) {
-        if (checkError.message.includes("register")) {
+      } catch (checkError: unknown) {
+        if (getErrorMessage(checkError, "").includes("register")) {
           throw checkError;
         }
         console.warn("Could not check registration status:", checkError);
@@ -181,13 +178,9 @@ export default function PatientDataRecording() {
           primaryCid
         );
         console.log("Gas estimate successful:", gasEstimate.toString());
-      } catch (gasError: any) {
+      } catch (gasError: unknown) {
         console.error("Gas estimation failed:", gasError);
-        const errorMessage =
-          gasError?.reason ||
-          gasError?.message ||
-          gasError?.data?.message ||
-          "Unknown error";
+        const errorMessage = getErrorMessage(gasError);
         throw new Error(
           `Transaction will fail: ${errorMessage}. Please ensure:\n1. You are registered as patient or doctor\n2. Patient address is valid\n3. You have proper permissions`
         );
@@ -198,13 +191,9 @@ export default function PatientDataRecording() {
       try {
         tx = await contract.addRecord(patientAddress, primaryCid);
         console.log("Transaction sent:", tx.hash);
-      } catch (txError: any) {
+      } catch (txError: unknown) {
         console.error("Transaction send failed:", txError);
-        const errorMessage =
-          txError?.reason ||
-          txError?.message ||
-          txError?.data?.message ||
-          "Unknown error";
+        const errorMessage = getErrorMessage(txError);
         throw new Error(`Failed to send transaction: ${errorMessage}`);
       }
 
@@ -231,12 +220,13 @@ export default function PatientDataRecording() {
         setUploadedFiles([]);
         setStatus({ type: "idle" });
       }, 3000);
-    } catch (error: any) {
+    } catch (error: unknown) {
       setStatus({
         type: "error",
-        message:
-          error?.message ||
-          "Failed to upload or record data. Check your wallet, IPFS token, and try again.",
+        message: getErrorMessage(
+          error,
+          "Failed to upload or record data. Check your wallet, IPFS token, and try again."
+        ),
       });
     }
   };

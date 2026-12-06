@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { getMedblocContract } from '../../services/medbloc';
 import { getSigner } from '../../services/web3';
+import { getErrorMessage } from '../../utils/error';
 
 type ConsentStatus = 'pending' | 'approved' | 'denied';
 
@@ -133,8 +134,11 @@ export default function PatientConsentPage() {
             ? 'On-chain access granted. This doctor can now view your records according to the contract.'
             : 'On-chain access revoked. This doctor can no longer view your records.',
       });
-    } catch (err: any) {
-      let errorMessage = err?.message || 'Failed to update access on-chain. Please check your wallet and try again.';
+    } catch (err: unknown) {
+      let errorMessage = getErrorMessage(
+        err,
+        'Failed to update access on-chain. Please check your wallet and try again.'
+      );
       
       // Provide more helpful error messages
       if (errorMessage.includes('Not a doctor')) {

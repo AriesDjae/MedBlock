@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { UserCircle, Upload, FileText, Calendar, User, Wallet, Loader2, Stethoscope, ArrowLeft, CheckCircle } from 'lucide-react';
+import type { JsonRpcSigner } from 'ethers';
 import { registerUser } from '../services/api';
 import { connectWallet } from '../utils/wallet';
+import { getErrorMessage } from '../utils/error';
 import { useWallet } from '../context/WalletContext';
 import { getMedblocContract } from '../services/medbloc';
 
 export default function RegistrationPage() {
-  const [signer, setSigner] = useState<any>(null);
+  const [signer, setSigner] = useState<JsonRpcSigner | null>(null);
   const navigate = useNavigate();
   const { login } = useWallet();
   
@@ -42,7 +44,7 @@ export default function RegistrationPage() {
     if (!walletAddress) {
       await handleConnect();
       // In a real app we'd wait for state update, but for demo we proceed if user approves
-      if (!(window as any).ethereum?.selectedAddress) return;
+      if (!window.ethereum?.selectedAddress) return;
     }
 
     setIsLoading(true);
@@ -54,7 +56,7 @@ export default function RegistrationPage() {
         await handleConnect();
       }
 
-      if (!signer && !(window as any).ethereum) {
+      if (!signer && !window.ethereum) {
         throw new Error('No signer available');
       }
 
@@ -79,8 +81,8 @@ export default function RegistrationPage() {
         login('doctor');
         navigate('/patient-records');
       }
-    } catch (error: any) {
-      alert(error?.message || "Registration failed");
+    } catch (error: unknown) {
+      alert(getErrorMessage(error, "Registration failed"));
     } finally {
       setIsLoading(false);
     }

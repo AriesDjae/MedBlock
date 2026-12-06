@@ -2,7 +2,7 @@ import axios from "axios";
 import { JsonRpcSigner } from "ethers";
 import { MedicalRecordPayload } from "../types/medical";
 
-const API_URL = "http://localhost:8080/api";
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8080/api";
 const TOKEN_STORAGE_KEY = "token";
 
 export function getAuthToken(): string | null {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { createMedicalRecord, uploadFileToIPFS } from "../../services/api";
 import { MedicalRecordPayload } from "../../types/medical";
+import { getErrorMessage } from "../../utils/error";
 import { JsonRpcSigner } from "ethers";
 
 interface Props {
@@ -44,24 +45,10 @@ export default function CreateRecord({ signer, doctorAddress }: Props) {
           setIpfsHash(fileIpfsHash);
           console.log("=== UPLOAD BERHASIL ===");
           console.log("IPFS Hash:", fileIpfsHash);
-        } catch (error: any) {
+        } catch (error: unknown) {
           console.error("=== UPLOAD GAGAL ===");
           console.error("Full error object:", error);
-          console.error("Error response:", error?.response);
-          console.error("Error response data:", error?.response?.data);
-          
-          let errorMsg = "Unknown error";
-          if (error?.response?.data?.error) {
-            errorMsg = error.response.data.error;
-          } else if (error?.response?.data?.message) {
-            errorMsg = error.response.data.message;
-          } else if (error?.message) {
-            errorMsg = error.message;
-          }
-          
-          const fullError = JSON.stringify(error?.response?.data || error, null, 2);
-          console.error("Full error details:", fullError);
-          
+          const errorMsg = getErrorMessage(error);
           alert(`Gagal mengupload file ke IPFS:\n\n${errorMsg}\n\nPeriksa console untuk detail lebih lanjut.\n\nApakah Anda ingin melanjutkan tanpa file?`);
           // User can choose to continue without file upload
         }
@@ -72,9 +59,9 @@ export default function CreateRecord({ signer, doctorAddress }: Props) {
       const res = await createMedicalRecord(form, signer);
       alert("Record created! " + (fileIpfsHash ? `\nFile IPFS Hash: ${fileIpfsHash}` : ""));
       console.log("Medical record created:", res);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error creating record:", error);
-      const errorMsg = error?.response?.data?.error || error?.message || "Unknown error";
+      const errorMsg = getErrorMessage(error);
       alert(`Gagal membuat record medis: ${errorMsg}`);
     } finally {
       setUploading(false);

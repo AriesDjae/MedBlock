@@ -3,6 +3,13 @@ import { getServices } from '../services/api';
 import { Search, ExternalLink, CheckCircle, XCircle, Loader2 } from 'lucide-react';
 import { getMedblocContract } from '../services/medbloc';
 import { getSigner } from '../services/web3';
+import { getErrorMessage } from '../utils/error';
+
+interface BackendServicesStatus {
+  eth_connected?: boolean;
+  firebase_present?: boolean;
+  in_memory_records?: number;
+}
 
 interface BlockchainRecord {
   id: string;
@@ -17,7 +24,7 @@ interface BlockchainRecord {
 export default function BlockchainExplorer() {
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
-  const [services, setServices] = useState<any>(null);
+  const [services, setServices] = useState<BackendServicesStatus | null>(null);
   const [records, setRecords] = useState<BlockchainRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +71,7 @@ export default function BlockchainExplorer() {
       }
 
       // Fetch all records
-      const recordPromises = recordIds.map(async (id: any) => {
+      const recordPromises = (recordIds as bigint[]).map(async (id: bigint) => {
         const record = await contract.getRecord(id);
         return {
           id: id.toString(),
@@ -79,9 +86,14 @@ export default function BlockchainExplorer() {
 
       const fetchedRecords = await Promise.all(recordPromises);
       setRecords(fetchedRecords);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to fetch records', err);
-      setError(err?.message || 'Failed to fetch records. Please make sure you are connected and registered as a patient.');
+      setError(
+        getErrorMessage(
+          err,
+          'Failed to fetch records. Please make sure you are connected and registered as a patient.'
+        )
+      );
       setRecords([]);
     } finally {
       setLoading(false);

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Wallet, Stethoscope, UserCircle, ArrowRight, Loader2, Shield } from 'lucide-react';
+import { Wallet, Stethoscope, UserCircle, Loader2, Shield } from 'lucide-react';
 import { loginUser } from '../services/api';
 import { connectWallet } from '../utils/wallet';
 import { useWallet } from '../context/WalletContext';

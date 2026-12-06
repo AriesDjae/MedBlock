@@ -21,7 +21,7 @@ import { JsonRpcSigner } from "ethers";
  * @returns IPFS hash (CID)
  */
 export async function uploadJsonToIpfs(
-  data: any,
+  data: unknown,
   signer: JsonRpcSigner
 ): Promise<string> {
   // Convert JSON to Blob, then to File

@@ -15,6 +15,17 @@ import {
 } from 'lucide-react';
 import { getMedblocContract } from '../../services/medbloc';
 import { getSigner } from '../../services/web3';
+import { getErrorMessage } from '../../utils/error';
+
+interface IpfsRecordData {
+  patientName?: string;
+  recordType?: string;
+  dateOfBirth?: string;
+  diagnosis?: string;
+  treatment?: string;
+  prescriptions?: string;
+  notes?: string;
+}
 
 interface Record {
   recordId: string;
@@ -22,7 +33,7 @@ interface Record {
   doctor: string;
   ipfsCid: string;
   createdAt: number;
-  ipfsData?: any;
+  ipfsData?: IpfsRecordData;
 }
 
 interface PatientAccess {
@@ -53,7 +64,7 @@ export default function RecordExplorer() {
       const signer = await getSigner();
       const address = await signer.getAddress();
       setDoctorAddress(address);
-    } catch (err) {
+    } catch {
       setError('Please connect your wallet');
     }
   };
@@ -94,7 +105,7 @@ export default function RecordExplorer() {
       });
       
       return hasAccess;
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Access check failed:', err);
       return false;
     } finally {
@@ -133,7 +144,7 @@ export default function RecordExplorer() {
       }
 
       // Fetch all records
-      const recordPromises = recordIds.map(async (id: any) => {
+      const recordPromises = (recordIds as bigint[]).map(async (id: bigint) => {
         const record = await contract.getRecord(id);
         return {
           recordId: id.toString(),
@@ -163,8 +174,8 @@ export default function RecordExplorer() {
       );
 
       setRecords(recordsWithData);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to fetch records. Please try again.');
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Failed to fetch records. Please try again.'));
       setRecords([]);
     } finally {
       setLoading(false);
