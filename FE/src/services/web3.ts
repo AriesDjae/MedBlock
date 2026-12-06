@@ -1,8 +1,12 @@
 import { BrowserProvider } from "ethers";
 import { MEDBLOC_CONTRACT } from "../contracts/medbloc";
+import { getErrorCode } from "../utils/error";
+
+const SEPOLIA_RPC_URL =
+  import.meta.env.VITE_SEPOLIA_RPC_URL || "https://rpc.sepolia.org";
 
 export async function connectWallet() {
-  const eth = (window as any).ethereum;
+  const eth = window.ethereum;
   if (!eth) throw new Error("MetaMask belum terpasang");
 
   // request connect
@@ -18,8 +22,8 @@ export async function connectWallet() {
         method: "wallet_switchEthereumChain",
         params: [{ chainId: "0x" + MEDBLOC_CONTRACT.chainId.toString(16) }],
       });
-    } catch (e: any) {
-      if (e?.code === 4902) {
+    } catch (e: unknown) {
+      if (getErrorCode(e) === 4902) {
         await eth.request({
           method: "wallet_addEthereumChain",
           params: [
@@ -27,7 +31,7 @@ export async function connectWallet() {
               chainId: "0x" + MEDBLOC_CONTRACT.chainId.toString(16),
               chainName: "Sepolia",
               nativeCurrency: { name: "SepoliaETH", symbol: "SEP", decimals: 18 },
-              rpcUrls: ["https://sepolia.infura.io/v3/84ef37913efc49d6b74737dfe3e6a485"],
+              rpcUrls: [SEPOLIA_RPC_URL],
               blockExplorerUrls: ["https://sepolia.etherscan.io"],
             },
           ],

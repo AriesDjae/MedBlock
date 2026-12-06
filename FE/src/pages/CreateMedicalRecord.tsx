@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { connectWallet } from "../utils/wallet";
 import { createMedicalRecord, uploadFileToIPFS } from "../services/api";
+import { getErrorMessage } from "../utils/error";
 import { JsonRpcSigner } from "ethers";
 
 export default function CreateMedicalRecord() {
@@ -41,9 +42,9 @@ export default function CreateMedicalRecord() {
           fileIpfsHash = uploadResult.ipfsHash;
           setIpfsHash(fileIpfsHash);
           console.log("File berhasil diupload ke IPFS:", fileIpfsHash);
-        } catch (error: any) {
+        } catch (error: unknown) {
           console.error("Error uploading file to IPFS:", error);
-          const errorMsg = error?.response?.data?.error || error?.message || "Unknown error";
+          const errorMsg = getErrorMessage(error);
           alert(`Gagal mengupload file ke IPFS: ${errorMsg}\n\nApakah Anda ingin melanjutkan tanpa file?`);
           // User can choose to continue without file upload
         }
@@ -59,9 +60,9 @@ export default function CreateMedicalRecord() {
       console.log("Membuat medical record...");
       const res = await createMedicalRecord(payload, signer);
       alert("Success! Hash: " + res.hash + (fileIpfsHash ? `\nFile IPFS Hash: ${fileIpfsHash}` : ""));
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error creating record:", error);
-      const errorMsg = error?.response?.data?.error || error?.message || "Unknown error";
+      const errorMsg = getErrorMessage(error);
       alert(`Gagal membuat record medis: ${errorMsg}`);
     } finally {
       setUploading(false);

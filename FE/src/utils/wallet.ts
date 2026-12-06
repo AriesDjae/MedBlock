@@ -12,8 +12,8 @@ export async function connectWallet(): Promise<WalletContext> {
 
   // Request account access first to ensure MetaMask prompt appears
   try {
-    await (window as any).ethereum.request({ method: "eth_requestAccounts" });
-  } catch (err) {
+    await window.ethereum.request({ method: "eth_requestAccounts" });
+  } catch {
     throw new Error("User denied account access");
   }
 

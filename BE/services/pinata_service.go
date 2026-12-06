@@ -202,14 +202,20 @@ func UploadToPinata(filename string, data []byte) (string, error) {
 
 func FetchFromIPFS(hash string) ([]byte, error) {
 	utils.Logger.WithField("hash", hash).Info("ipfs: fetching from gateway")
-	resp, err := http.Get("https://gateway.pinata.cloud/ipfs/" + hash)
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Get("https://gateway.pinata.cloud/ipfs/" + hash)
 	if err != nil {
 		utils.Logger.WithField("error", err).Error("ipfs: get failed")
 		return nil, err
 	}
 	defer resp.Body.Close()
 
-	data, err := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, errors.New("ipfs gateway returned non-2xx status: " + resp.Status)
+	}
+
+	const maxGatewayFetchSize int64 = 20 << 20 // 20 MB ceiling
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxGatewayFetchSize))
 	if err != nil {
 		utils.Logger.WithField("error", err).Error("ipfs: read failed")
 		return nil, err

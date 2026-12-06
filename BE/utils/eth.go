@@ -10,16 +10,24 @@ import (
 )
 
 func VerifySignature(message, signature string) (string, error) {
-	if signature[:2] == "0x" {
-		signature = signature[2:]
+	sigHex := strings.TrimSpace(signature)
+	sigHex = strings.TrimPrefix(sigHex, "0x")
+	sigHex = strings.TrimPrefix(sigHex, "0X")
+
+	if len(sigHex) != 130 {
+		return "", errors.New("invalid signature length: expected 130 hex characters (65 bytes)")
 	}
 
-	sig, err := hex.DecodeString(signature)
+	sig, err := hex.DecodeString(sigHex)
 	if err != nil {
 		return "", err
 	}
 
-	if sig[64] !=27 && sig[64] != 28 {
+	if len(sig) != 65 {
+		return "", errors.New("invalid signature byte length: expected 65 bytes")
+	}
+
+	if sig[64] != 27 && sig[64] != 28 {
 		return "", errors.New("invalid signature recovery id")
 	}
 

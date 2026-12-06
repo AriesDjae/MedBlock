@@ -1,22 +1,39 @@
 # Backend (BE)
 
-Development backend for MedBlock.
+Go 1.25 + Gin REST API untuk MedBlock.
 
-## Run
+## Konfigurasi
 
-1. Ensure `.env` contains `RPC_URL` and other env vars.
-2. Place Firebase service account at `config/firebase.json`.
+1. Salin `.env.example` ke `.env` lalu ganti seluruh placeholder `<...>`. Server menolak start bila `JWT_SECRET` atau `ENCRYPTION_KEY` kosong atau masih berupa placeholder.
+2. Letakkan service account Firebase di `config/firebase.json` (file ini di-gitignore).
+3. Baca [../SECURITY.md](../SECURITY.md) untuk cara membuat dan merotasi secret.
 
-Run:
+## Menjalankan
 
 ```bash
 cd BE
 go run ./cmd
 ```
 
-Backend exposes API used by the frontend at `http://localhost:8080/api/medical-record`:
+Server berjalan di `http://localhost:8080` (atau port di `PORT`).
 
-- POST `/api/medical-record/` - create medical record (requires `X-Message` and `X-Signature` headers)
-- GET `/api/medical-record/` - list records
+### Autentikasi & Endpoint Utama
 
-CORS is enabled for common local dev origins. Adjust in `cmd/main.go` for production.
+- `GET /api/services` — status koneksi Ethereum, konfigurasi Firebase, dan record in-memory.
+- `POST /api/register` — registrasi wallet dengan signature terikat wallet + timestamp.
+- `POST /api/nonce` & `POST /api/login` — login dengan nonce sekali pakai (ber-TTL) untuk mendapatkan HS256 JWT.
+- `GET /api/medical-record` — membutuhkan `Authorization: Bearer <JWT>`, difilter berdasarkan wallet & role dari JWT.
+- `POST /api/medical-record` — membutuhkan `Authorization: Bearer <JWT>` dengan role `doctor` dan izin on-chain pasien (`MedBloc.access`).
+- `POST /api/ipfs/upload` — membutuhkan `Authorization: Bearer <JWT>` dengan role `doctor` (maks. 10 MB, terenkripsi AES-256-GCM).
+- `GET /api/ipfs/:hash` — membutuhkan `Authorization: Bearer <JWT>` dengan validasi format CID.
+
+`CORS_ALLOWED_ORIGINS` membaca daftar origin dipisahkan koma (di `routes/router.go`). Bila kosong, hanya `http://localhost:5173` dan `http://localhost:3000` yang diizinkan.
+
+## Pengujian
+
+```bash
+cd BE
+go vet ./...
+go test -race -count=1 ./...
+python3 scripts/mutation_test.py .. HEAD "$(command -v go)"
+```

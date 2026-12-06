@@ -32,7 +32,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   // 2. ROBUST WALLET CONNECTION
   const connectWallet = async () => {
-    const ethereum = (window as any).ethereum;
+    const ethereum = window.ethereum;
 
     if (!ethereum) {
       alert("MetaMask is not detected! Please install it.");
@@ -40,7 +40,9 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     }
 
     try {
-      const accounts = await ethereum.request({ method: 'eth_requestAccounts' });
+      const accounts = (await ethereum.request({
+        method: 'eth_requestAccounts',
+      })) as string[];
       setWalletAddress(accounts[0]);
       // Save address to storage
       localStorage.setItem('medBlockWallet', accounts[0]);
@@ -63,6 +65,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setUserRole(null);
     localStorage.removeItem('medBlockUserRole'); // <--- WIPES DISK
     localStorage.removeItem('medBlockWallet');
+    localStorage.removeItem('token');
     window.location.href = "/"; // Force redirect to home
   };
 

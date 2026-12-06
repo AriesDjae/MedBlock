@@ -8,9 +8,9 @@ import (
 
 func RegisterIPFSRoutes(r *gin.Engine) {
 	ipfs := r.Group("/api/ipfs")
-	ipfs.Use(middlewares.AuthSignatureMiddleware())
+	ipfs.Use(middlewares.JWTAuthMiddleware())
 	{
-		ipfs.POST("/upload", controllers.UploadToIPFS)
+		ipfs.POST("/upload", middlewares.RequireRole("doctor"), controllers.UploadToIPFS)
 		ipfs.GET("/:hash", controllers.GetFromIPFS)
 	}
 }

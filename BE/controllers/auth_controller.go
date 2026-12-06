@@ -3,10 +3,12 @@ package controllers
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"io"
 	"net/http"
-	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	jwt "github.com/golang-jwt/jwt/v5"
@@ -20,6 +22,9 @@ type AuthRequest struct {
     Name string `json:"name"`
 }
 
+// MaxUserNameLength caps the display name stored for a user, in characters.
+const MaxUserNameLength = 100
+
 type NonceRequest struct {
     Wallet string `json:"wallet"`
 }
@@ -29,6 +34,10 @@ func RequestNonce(c *gin.Context) {
     var nr NonceRequest
     if err := c.ShouldBindJSON(&nr); err != nil || nr.Wallet == "" {
         c.JSON(http.StatusBadRequest, gin.H{"error": "wallet required"})
+        return
+    }
+    if !utils.IsWalletAddress(nr.Wallet) {
+        c.JSON(http.StatusBadRequest, gin.H{"error": "invalid wallet address"})
         return
     }
 
@@ -41,7 +50,11 @@ func RequestNonce(c *gin.Context) {
     nonce := hex.EncodeToString(b)
     wallet := strings.ToLower(nr.Wallet)
     if err := services.SetNonce(wallet, nonce); err != nil {
+        // never hand out a nonce that was not stored: the client would sign it and fail to log in
         utils.Logger.WithField("wallet", wallet).WithField("error", err).Warn("failed to store nonce")
+        c.Header("Retry-After", "60")
+        c.JSON(http.StatusServiceUnavailable, gin.H{"error": "too many pending logins; try again shortly"})
+        return
     }
 
     c.JSON(http.StatusOK, gin.H{"nonce": nonce})
@@ -64,8 +77,32 @@ func Register(c *gin.Context) {
         return
     }
 
+    // the signed message must name this wallet and be fresh, so old or foreign signatures cannot be replayed
+    if err := utils.ValidateRegisterMessage(message, wallet, time.Now()); err != nil {
+        utils.Logger.WithField("wallet", wallet).WithField("error", err).Warn("rejected register message")
+        c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired registration message"})
+        return
+    }
+
+    // never overwrite an existing account: re-registering would reset a doctor's role to patient
+    if services.IsRegistered(wallet) {
+        c.JSON(http.StatusConflict, gin.H{"error": "wallet already registered"})
+        return
+    }
+
+    // the body is optional, but if one is sent it must be valid JSON within the size limit
     var body AuthRequest
-    _ = c.ShouldBindJSON(&body)
+    if c.Request.ContentLength != 0 {
+        if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+            c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+            return
+        }
+    }
+    body.Name = strings.TrimSpace(body.Name)
+    if utf8.RuneCountInString(body.Name) > MaxUserNameLength {
+        c.JSON(http.StatusBadRequest, gin.H{"error": "name must be at most 100 characters"})
+        return
+    }
 
     user := models.User{Wallet: wallet, Role: "patient", Name: body.Name}
     if err := services.RegisterUser(user); err != nil {
@@ -94,42 +131,44 @@ func Login(c *gin.Context) {
         return
     }
 
-    // check stored nonce (must match message)
-    if stored, ok := services.GetNonce(strings.ToLower(wallet)); ok {
-        if stored == "" || stored != message {
-            utils.Logger.WithField("wallet", wallet).Warn("nonce mismatch or expired")
-            c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired nonce"})
+    // check stored nonce (must match message, single use, expires after services.NonceTTL)
+    // TakeNonce checks and deletes in one step, so the same signed nonce can never be used twice,
+    // even by two concurrent requests
+    if err := services.TakeNonce(wallet, message); err != nil {
+        if errors.Is(err, services.ErrNonceMissing) {
+            utils.Logger.WithField("wallet", wallet).Warn("no valid nonce found for wallet")
+            c.JSON(http.StatusUnauthorized, gin.H{"error": "nonce missing or expired; request a new nonce"})
             return
         }
-    } else {
-        utils.Logger.WithField("wallet", wallet).Warn("no nonce found for wallet")
-        c.JSON(http.StatusBadRequest, gin.H{"error": "please request nonce before login"})
+        utils.Logger.WithField("wallet", wallet).Warn("nonce mismatch")
+        c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired nonce"})
         return
     }
 
-    if u, ok := services.GetUserByWallet(wallet); ok {
+    if u, ok := services.GetUserByWallet(wallet); ok && strings.TrimSpace(u.Role) != "" {
         utils.Logger.WithField("wallet", wallet).Info("user login successful")
-
-        // clear nonce
-        _ = services.SetNonce(strings.ToLower(wallet), "")
 
         // update last_login in firestore if available
         _ = services.UpdateLastLogin(wallet)
 
-        // create JWT
-        secret := os.Getenv("JWT_SECRET")
-        if secret == "" {
-            secret = "dev_secret_change_me"
+        // create JWT (requires JWT_SECRET; no insecure fallback)
+        secret, err := utils.GetJWTSecret()
+        if err != nil {
+            utils.Logger.WithField("error", err).Error("JWT_SECRET not configured")
+            c.JSON(http.StatusInternalServerError, gin.H{"error": "server authentication not configured"})
+            return
         }
 
+        now := time.Now()
         claims := jwt.MapClaims{
-            "wallet": wallet,
-            "role":   u.Role,
-            "exp":    time.Now().Add(24 * time.Hour).Unix(),
+            "wallet": strings.ToLower(wallet),
+            "role":   strings.ToLower(u.Role),
+            "iat":    now.Unix(),
+            "exp":    now.Add(24 * time.Hour).Unix(),
         }
 
         token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-        signed, err := token.SignedString([]byte(secret))
+        signed, err := token.SignedString(secret)
         if err != nil {
             utils.Logger.WithField("error", err).Error("failed create jwt")
             c.JSON(http.StatusInternalServerError, gin.H{"error": "failed create token"})

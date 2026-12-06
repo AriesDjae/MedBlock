@@ -32,9 +32,6 @@ export default function Navigation() {
     
     // Patient consent / access control - show if Patient OR in dev mode
     { path: '/consent', label: 'Consent', icon: '✅', show: userRole === 'patient' || devMode },
-    
-    // Test page - always show
-    { path: '/test-contract', label: 'Test Contract', icon: '🧪', show: true },
   ];
 
   return (
