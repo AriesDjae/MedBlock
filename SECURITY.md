@@ -1,11 +1,16 @@
 # Keamanan MedBlock
 
-Status per 3 Desember 2026, branch `fix/security-hardening`. Dokumen ini mencakup backend (`BE/`).
+Status per 25 Desember 2026. Perbaikan dari branch `fix/security-hardening` sudah di-merge ke `main` lewat PR #2
+(`8342e96`, 6 Desember 2026). Dokumen ini mencakup backend (`BE/`).
 Smart contract dan frontend tidak ditinjau di sini.
 
-**Perbaikan di dokumen ini belum ada di `main` maupun `dev-version`.** Selama branch ini belum di-merge,
-kode di `main` masih memakai kunci enkripsi bawaan (§3.1) dan masih memiliki celah P1 sampai P11 (§4).
-Deployment apa pun yang dibangun dari `main` harus dianggap belum diperbaiki.
+**Perbaikan di dokumen ini sudah ada di `main` sejak 6 Desember 2026, tetapi belum ada di `dev-version`.**
+Deployment yang dibangun dari `main` sebelum tanggal itu, atau dari `dev-version`, masih memakai kunci enkripsi
+bawaan (§3.1) dan masih memiliki celah P1 sampai P11 (§4), jadi harus dianggap belum diperbaiki.
+
+Merge kode tidak menggantikan tindakan pemilik. Yang masih harus dilakukan pemilik repo: **mencabut kunci Pinata
+lama** di dashboard Pinata (§1.3), **mengisi `ENCRYPTION_KEY` baru** lalu deploy ulang dari `main` (§1.5), dan
+menangani file lama di IPFS (§3.1).
 
 Repo GitHub ini **publik**. Semua yang pernah di-commit, termasuk file yang sudah dihapus, tetap bisa dibaca
 siapa pun dari riwayat git. Riwayat sengaja tidak ditulis ulang, jadi satu-satunya obat untuk kunci yang pernah
@@ -19,7 +24,7 @@ Dokumen ini tidak memuat nilai secret apa pun, baik yang lama maupun yang baru.
 
 | Kunci | Status | Tindakan |
 |---|---|---|
-| **Pinata** (`PINATA_JWT`, `PINATA_API_KEY`, `PINATA_SECRET_API_KEY`) | Pernah ter-commit di `BE/.env` dengan nama huruf kecil: `pinata_api_key`, `pinata_api_secret`, dan `pinata_JWT` di `617c08a`, lalu `pinata_api_key` dan `pinata_api_secret` di `51abf47`. Kedua commit itu ada di `main`, `dev-version`, dan branch ini, semuanya di GitHub. Nilai di `.env` lokal saat ini **berbeda** dari yang bocor, tapi itu tidak membuktikan kunci lama sudah dicabut. | Pastikan kunci lama sudah **dicabut** di dashboard Pinata, bukan hanya diganti di `.env`. Langkahnya di §1.3. Cek juga daftar pin untuk file yang tidak dikenal (§3.3). |
+| **Pinata** (`PINATA_JWT`, `PINATA_API_KEY`, `PINATA_SECRET_API_KEY`) | Pernah ter-commit di `BE/.env` dengan nama huruf kecil: `pinata_api_key`, `pinata_api_secret`, dan `pinata_JWT` di `617c08a`, lalu `pinata_api_key` dan `pinata_api_secret` di `51abf47`. Kedua commit itu ada di riwayat `main`, `dev-version`, dan `fix/security-hardening`, semuanya di GitHub. Nilai di `.env` lokal saat ini **berbeda** dari yang bocor, tapi itu tidak membuktikan kunci lama sudah dicabut. | Pastikan kunci lama sudah **dicabut** di dashboard Pinata, bukan hanya diganti di `.env`. Langkahnya di §1.3. Cek juga daftar pin untuk file yang tidak dikenal (§3.3). |
 | **`JWT_SECRET`** | Tidak pernah ter-commit. Dibuat baru secara lokal pada 2 Desember 2026. | Rotasi bila bocor atau secara berkala. Langkahnya di §1.2. |
 | **`ENCRYPTION_KEY`** | Tidak pernah ada di `.env` yang ter-commit. Yang bocor adalah **kunci bawaan di kode lama** (§3.1). Saat ini belum diisi di `.env` lokal, sehingga server tidak mau start. | Isi dengan kunci baru (§1.5). **Baca §2 dulu** sebelum mengganti kunci yang sudah dipakai. |
 | **Service account Firebase** (`BE/config/firebase.json`) | Tidak pernah ter-commit (sudah dicek di seluruh riwayat). File ini ada di disk lokal dan di-gitignore. | Rotasi bila file pernah dibagikan lewat chat, zip, drive, atau email. Langkahnya di §1.4. |
@@ -108,7 +113,7 @@ Akibatnya, mengganti `ENCRYPTION_KEY` berarti:
 2. **Semua data lama** hanya bisa dibuka dengan kunci lama. **Simpan kunci lama** di tempat aman, seperti password manager atau secret manager, dengan label rentang tanggal pemakaiannya. Kalau kunci lama hilang, data lama hilang permanen.
 3. **Tidak ada alur re-enkripsi.** Untuk benar-benar pindah kunci, setiap CID harus diunduh, didekripsi dengan kunci lama, dienkripsi ulang dengan kunci baru, lalu di-pin sebagai CID baru. Setelah itu referensinya diperbarui. Referensi on-chain tidak bisa diubah, jadi perlu `addRecord` baru dan CID lama tetap tercatat.
 4. **Rotasi tidak melindungi data yang sudah bocor.** Kalau kunci lama bocor, semua ciphertext lama tetap bisa dibuka siapa pun yang punya kunci itu. Unpin di Pinata mengurangi ketersediaan, tapi node atau gateway IPFS lain mungkin masih menyimpan salinan.
-5. **Format kunci berubah di branch ini.** Kode lama (sebelum `f9ec4cb`, termasuk `main` saat ini) memakai `SHA-256(string ENCRYPTION_KEY)` sebagai kunci, sedangkan kode baru memakai `base64-decode` 32 byte. String yang sama menghasilkan kunci yang **berbeda**. Mendekripsi data lama memerlukan cara turunan kunci yang lama.
+5. **Format kunci berubah di `f9ec4cb`.** Kode lama (sebelum `f9ec4cb`, termasuk `main` sebelum PR #2 dan `dev-version`) memakai `SHA-256(string ENCRYPTION_KEY)` sebagai kunci, sedangkan kode baru memakai `base64-decode` 32 byte. String yang sama menghasilkan kunci yang **berbeda**. Mendekripsi data lama memerlukan cara turunan kunci yang lama.
 
 Hash rekam medis tidak terpengaruh oleh `ENCRYPTION_KEY`. Hash itu memakai salt acak per rekam (§4).
 
@@ -124,11 +129,11 @@ openssl rand -base64 32
 
 ### 3.1 KRITIS: file lama di IPFS dienkripsi dengan kunci yang publik
 
-Sejak `51abf47` (6 Januari 2026), `BE/services/encryption_service.go` memakai **string bawaan yang tertulis di kode** sebagai kunci enkripsi kalau `ENCRYPTION_KEY` kosong. Fallback ini baru dihapus di `f9ec4cb` (2 Desember 2026), yang **hanya ada di branch ini**. `main` dan `dev-version` masih memakainya, jadi setiap upload dari deployment berbasis `main` tanpa `ENCRYPTION_KEY` masih memakai kunci bawaan. String itu ada di riwayat git repo publik ini. `.env` yang pernah ter-commit tidak pernah berisi `ENCRYPTION_KEY`, jadi kemungkinan besar **semua upload pada periode itu memakai kunci bawaan**. Siapa pun yang tahu CID-nya bisa mendekripsi. CID-nya sendiri bisa dibaca dari event kontrak on-chain. Semua jalur upload memakai fungsi yang sama: `POST /api/ipfs/upload`, penyimpanan rekam medis, dan rute uji IPFS yang dulu publik (P7). Sebelum `51abf47` backend belum meng-upload ke IPFS sama sekali.
+Sejak `51abf47` (6 Januari 2026), `BE/services/encryption_service.go` memakai **string bawaan yang tertulis di kode** sebagai kunci enkripsi kalau `ENCRYPTION_KEY` kosong. Fallback ini baru dihapus di `f9ec4cb` (2 Desember 2026), yang masuk ke `main` lewat PR #2 (6 Desember 2026). `dev-version` masih memakainya, jadi setiap upload dari deployment berbasis `dev-version`, atau dari `main` sebelum PR #2, tanpa `ENCRYPTION_KEY` memakai kunci bawaan. String itu ada di riwayat git repo publik ini. `.env` yang pernah ter-commit tidak pernah berisi `ENCRYPTION_KEY`, jadi kemungkinan besar **semua upload pada periode itu memakai kunci bawaan**. Siapa pun yang tahu CID-nya bisa mendekripsi. CID-nya sendiri bisa dibaca dari event kontrak on-chain. Semua jalur upload memakai fungsi yang sama: `POST /api/ipfs/upload`, penyimpanan rekam medis, dan rute uji IPFS yang dulu publik (P7). Sebelum `51abf47` backend belum meng-upload ke IPFS sama sekali.
 
 Yang perlu dilakukan:
 
-1. Hentikan sumber masalahnya: merge branch ini ke `main` dan deploy ulang dengan `ENCRYPTION_KEY` baru (§1.5). Sampai itu terjadi, upload baru dari `main` tetap memakai kunci bawaan.
+1. Hentikan sumber masalahnya: merge ke `main` sudah dilakukan (PR #2); **pemilik masih harus** deploy ulang dari `main` dengan `ENCRYPTION_KEY` baru (§1.5). Kode baru menolak start tanpa `ENCRYPTION_KEY`, tetapi deployment lama yang belum diganti tetap memakai kunci bawaan.
 2. Inventarisasi CID dari daftar pin Pinata, field `rekam_medis.ipfs_hash` di Firestore, dan event `addRecord` di kontrak.
 3. Unpin CID-CID itu di Pinata.
 4. Tentukan apakah ada data pasien asli. Kalau semuanya data uji, dampaknya kecil. Kalau ada data asli, perlakukan sebagai insiden kebocoran data pribadi dan periksa kewajiban notifikasi menurut UU No. 27/2022 tentang Pelindungan Data Pribadi.
@@ -160,7 +165,7 @@ Kunci Pinata yang bocor (§1) dan rute uji IPFS publik yang dulu ada (P7, sudah 
 
 ---
 
-## 4. Yang sudah diperbaiki di branch ini
+## 4. Yang sudah diperbaiki (di `main` sejak PR #2)
 
 Setiap poin punya test. `BE/scripts/mutation_test.py` memastikan test benar-benar gagal kalau perbaikannya dibuang.
 Skrip itu menjalankan baseline tanpa mutasi lebih dulu dan berhenti kalau baseline gagal, supaya mutant tidak
